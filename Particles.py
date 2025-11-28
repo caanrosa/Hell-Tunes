@@ -7,7 +7,7 @@ class Particle:
         self.y = y
         self.radius = random.randint(2, 5)
         self.color = color
-        self.lifetime = 30  # <-- ESTA LÍNEA ES CLAVE
+        self.lifetime = 30  
 
         self.dx = random.uniform(-2, 2)
         self.dy = random.uniform(-2, 2)

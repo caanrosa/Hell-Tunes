@@ -36,7 +36,7 @@ class Enemy:
         if self.rect.right >= screen_width or self.rect.left <= 0:
             self.direction *= -1
 
-        # Phase settings (speed, color, shoot rate)
+        # Configuración de fases (speed, color, shoot rate)
         phase = self.health / self.max_health
         if phase > 0.66:
             self.color = (0, 0, 0)
@@ -51,7 +51,7 @@ class Enemy:
             self.speed = 8
             self.shoot_interval = 20
 
-        # Timed pattern switching (if needed)
+        # Patrones de ataque con tiempo
         self.pattern_timer += 1
         if self.pattern_timer >= self.pattern_interval:
             self.pattern_timer = 0
@@ -62,7 +62,7 @@ class Enemy:
             self.patterns[self.current_pattern_index]()
             self.shoot_timer = 0
 
-        # Music sync: run scheduled attacks
+        # Music sync
         if music_time is not None:
             for t, pattern in self.attack_schedule[:]:
                 if abs(t - music_time) < 0.05:

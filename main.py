@@ -38,7 +38,7 @@ particles = []
 # Bucle principal
 running = True
 while running:
-    clock.tick(60)  # Límite de 60 FPS
+    clock.tick(60)  # 60 FPS
     screen.fill((0, 0, 0))  # Fondo negro
 
     for event in pygame.event.get():
@@ -59,7 +59,7 @@ while running:
         if particle.lifetime <= 0:
             particles.remove(particle)
 
-    # Colisiones: balas del jugador al jefe
+    # Colisiones: balas jugador al jefe
     for bullet in player.bullets[:]:
         if enemy.rect.colliderect(bullet.rect) and bullet.from_player:
             enemy.take_damage(1)
@@ -71,7 +71,7 @@ while running:
             for _ in range(10):
                 particles.append(Particle(bullet.rect.centerx, bullet.rect.centery, (255, 255, 0)))
 
-    # Colisiones: balas del jefe al jugador
+    # Colisiones: balas jefe al jugador
     for bullet in enemy.bullets[:]:
         if player.rect.colliderect(bullet.rect) and not bullet.from_player:
             if player.take_damage():

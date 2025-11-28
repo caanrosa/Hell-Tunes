@@ -11,7 +11,7 @@ class Player:
         self.cooldown = 0
         self.immunity_timer = 0
         self.immunity_duration = 20
-        self.sound_manager = sound_manager  # ✅ se guarda aquí
+        self.sound_manager = sound_manager  
 
     def update(self, keys):
         if keys[pygame.K_LEFT] and self.rect.left > 0:
@@ -40,7 +40,7 @@ class Player:
     def shoot(self):
         bullet = Bullet(self.rect.centerx, self.rect.top, 0, -10, from_player=True)
         self.bullets.append(bullet)
-        self.sound_manager.play("player_shoot")  # ✅ se reproduce aquí
+        self.sound_manager.play("player_shoot")  
 
     def draw(self, screen):
         color = (0, 255, 0) if self.immunity_timer == 0 else (0, 100, 0)
