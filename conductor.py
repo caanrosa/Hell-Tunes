@@ -1,0 +1,145 @@
+"""El director de orquesta: convierte el audio en eventos de juego.
+
+Es el puente entre ``audio_analysis`` y los patrones de ataque. Expone en cada
+frame un objeto :class:`MusicState` con la posición de la canción, beats,
+intensidad y el "nivel de locura" (tier) que usan los patrones.
+"""
+
+from __future__ import annotations
+
+import bisect
+import time
+from dataclasses import dataclass
+
+import pygame
+
+from audio_analysis import MusicAnalysis
+
+
+@dataclass
+class MusicState:
+    """Estado de la música en un frame determinado."""
+
+    time: float
+    duration: float
+    bpm: float
+    energy: float
+    intensity: float
+    beat: bool
+    downbeat: bool
+    halfbeat: bool
+    beat_index: int
+    bar: int
+    beat_phase: float
+    tier: int
+    section: str
+
+
+class Conductor:
+    """Sigue la reproducción y emite eventos musicales."""
+
+    def __init__(self, analysis: MusicAnalysis, time_fn=None):
+        self.analysis = analysis
+        self._time_fn = time_fn
+        self._started = False
+        self._start_perf = 0.0
+        self._last_pos = -1.0
+        self._loops = 0
+        self._last_beat_index = -1
+        self._last_half = -1
+        self._intensity = 0.0
+        self.state = MusicState(0.0, analysis.duration, analysis.bpm, 0.5, 0.0,
+                                False, False, False, -1, 0, 0.0, 0, "INTRO")
+
+    def set_time_fn(self, fn) -> None:
+        """Permite inyectar un reloj propio (útil en pruebas o para seeks)."""
+        self._time_fn = fn
+
+    def start(self) -> None:
+        self._started = True
+        self._start_perf = time.perf_counter()
+        self._last_pos = -1.0
+        self._loops = 0
+        self._last_beat_index = -1
+        self._last_half = -1
+
+    def reset(self) -> None:
+        self._started = False
+        self._intensity = 0.0
+        self.start()
+
+    def _music_clock(self) -> float:
+        """Posición real de reproducción, con soporte para bucles."""
+        pos_ms = pygame.mixer.music.get_pos()
+        if pos_ms >= 0:
+            pos = pos_ms / 1000.0
+            if pos + 0.75 < self._last_pos:  # la canción volvió a empezar
+                self._loops += 1
+            self._last_pos = pos
+            return self._loops * self.analysis.duration + pos
+        # Si no hay mixer (o no se pudo reproducir), avanzamos por tiempo real.
+        return max(0.0, time.perf_counter() - self._start_perf)
+
+    def _beat_index_at(self, local_time: float) -> int:
+        beats = self.analysis.beat_times
+        if len(beats) == 0:
+            return int(local_time * self.analysis.bpm / 60.0)
+        return bisect.bisect_right(beats, local_time) - 1
+
+    def update(self, dt: float) -> MusicState:
+        if not self._started:
+            self.start()
+        song_time = self._time_fn() if self._time_fn else self._music_clock()
+        duration = max(self.analysis.duration, 0.001)
+        local_time = song_time % duration
+
+        energy, target = self.analysis.sample(local_time)
+        # Ataque rápido, liberación lenta: la intensidad "sube" con la música
+        # pero no cae en picado entre dos golpes.
+        rate = 3.5 if target > self._intensity else 1.3
+        self._intensity += (target - self._intensity) * min(1.0, rate * dt)
+
+        beat_index = max(0, self._beat_index_at(local_time))
+        beat = beat_index != self._last_beat_index and self._last_beat_index >= 0
+        downbeat = beat and beat_index % 4 == 0
+
+        beats = self.analysis.beat_times
+        if 0 <= beat_index < len(beats):
+            beat_start = float(beats[beat_index])
+            beat_end = float(beats[beat_index + 1]) if beat_index + 1 < len(beats) else duration
+        else:
+            period = 60.0 / max(self.analysis.bpm, 1.0)
+            beat_start = beat_index * period
+            beat_end = beat_start + period
+        beat_phase = min(1.0, max(0.0, (local_time - beat_start) / max(beat_end - beat_start, 1e-3)))
+        half = int(beat_phase * 2)
+        halfbeat = half != self._last_half and self._last_half >= 0
+        self._last_half = half
+        self._last_beat_index = beat_index
+
+        intensity = self._intensity
+        tier = 0 if intensity < 0.32 else 1 if intensity < 0.55 else 2 if intensity < 0.78 else 3
+
+        if local_time < 6.0:
+            section = "INTRO"
+        elif duration - local_time < 10.0:
+            section = "OUTRO"
+        else:
+            section = ("CALMA", "CRECIENDO", "CLÍMAX", "FRENESÍ")[tier]
+
+        self.state = MusicState(
+            time=song_time,
+            duration=duration,
+            bpm=self.analysis.bpm,
+            energy=energy,
+            intensity=intensity,
+            beat=beat,
+            downbeat=downbeat,
+            halfbeat=halfbeat,
+            beat_index=beat_index,
+            bar=beat_index // 4,
+            beat_phase=beat_phase,
+            tier=tier,
+            section=section,
+        )
+        return self.state

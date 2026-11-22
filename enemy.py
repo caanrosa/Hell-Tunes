@@ -1,167 +1,214 @@
-import pygame
+"""Jefe musical.
+
+El jefe ya no cambia de patrón con un contador de frames: ataca en los beats
+que le entrega el Conductor, y elige patrones según la intensidad real de la
+canción. Sus fases siguen ligadas a la vida, pero el ``tier`` musical decide
+qué patrón toca en cada momento.
+"""
+
+from __future__ import annotations
+
 import math
-import random
 import os
+import random
+
+import pygame
+
 from Bullet import Bullet
+from config import BOSS_IMAGE, BOSS_PHASE_HP, BOSS_TRANSITION, MAGENTA, PHASE_COLORS, RED, WHITE
+from patterns import RingAttack, pick_attacks
+
+MAX_BULLETS = 1100
+
+
+def _fallback_boss_surface(width: int, height: int) -> pygame.Surface:
+    surf = pygame.Surface((width, height), pygame.SRCALPHA)
+    pygame.draw.ellipse(surf, (55, 20, 90, 240), (4, 4, width - 8, height - 8))
+    pygame.draw.ellipse(surf, MAGENTA, (4, 4, width - 8, height - 8), 3)
+    pygame.draw.ellipse(surf, (255, 90, 200), (width * 0.18, height * 0.28, width * 0.26, height * 0.24))
+    pygame.draw.ellipse(surf, (255, 90, 200), (width * 0.56, height * 0.28, width * 0.26, height * 0.24))
+    return surf
 
 
 class Enemy:
-    def __init__(self, x, y, width, height, max_health, sound_manager, player):
-        self.rect = pygame.Rect(x, y, width, height)
-        self.color = (255, 255, 0)
-        self.health = max_health
+    def __init__(self, x: float, y: float, width: int, height: int, max_health: int,
+                 sound_manager, player, conductor=None, particles=None,
+                 screen_width: int = 1200, bullet_speed_mult: float = 1.0,
+                 density_mult: float = 1.0):
+        self.rect = pygame.Rect(int(x), int(y), width, height)
+        self.anchor_x = self.rect.centerx
+        self.anchor_y = self.rect.centery
+        self.rect.width, self.rect.height = width, height
         self.max_health = max_health
-        self.direction = 1
-        self.speed = 4
-        self.bullets = []
-        self.shoot_timer = 0
-        self.shoot_interval = 60
-        self.sound_manager = sound_manager
+        self.health = max_health
+        self.sound = sound_manager
         self.player = player
+        self.conductor = conductor
+        self.particles = particles
+        self.screen_width = screen_width
+        self.bullet_speed_mult = bullet_speed_mult
+        self.density_mult = density_mult
 
-        # Sistema de patrones
-        self.patterns = [self.shoot_flower, self.shoot_spiral, self.shoot_multiple_flower, self.shoot_wave, self.shoot_crossburst]
-        self.current_pattern_index = 0
-        self.pattern_timer = 0
-        self.pattern_interval = 600
-        self.angle = 0
-        self.last_flower_shot = 0
-        
-         # Imagen del jefe
-        self.image = pygame.image.load(os.path.join("assets", "Boss.png")).convert_alpha()
-        self.image = pygame.transform.scale(self.image, (width, height))  # Escalamos al tamaño del rectángulo
+        self.bullets: list[Bullet] = []
+        self.active_attacks: list = []
+        self.rng = random.Random()
+        self.angle = 0.0
+        self.time = 0.0
+        self.phase = 1
+        self.transition = 0.0
+        self.hit_flash = 0.0
+        self.flash = 0.0
+        self.dead = False
+        self._last_beat = -1
+        self._last_tier = 0
 
-    def update(self, screen_width, music_time=None):
-        self.rect.x += self.direction * self.speed
-        if self.rect.right >= screen_width or self.rect.left <= 0:
-            self.direction *= -1
+        try:
+            self.image = pygame.image.load(BOSS_IMAGE).convert_alpha()
+            self.image = pygame.transform.smoothscale(self.image, (self.rect.width, self.rect.height))
+        except Exception as exc:
+            print(f"[jefe] No se pudo cargar Boss.png ({exc}); usando sprite procedural.")
+            self.image = _fallback_boss_surface(self.rect.width, self.rect.height)
+        self.flash_image = self.image.copy()
+        self.flash_image.fill((255, 255, 255, 105), special_flags=pygame.BLEND_RGBA_ADD)
 
-        # Configuración de fases (speed, color, shoot rate)
-        phase = self.health / self.max_health
-        if phase > 0.66:
-            self.color = (0, 0, 0)
-            self.speed = 4
-            self.shoot_interval = 60
-        elif phase > 0.33:
-            self.color = (255, 165, 0)
-            self.speed = 6
-            self.shoot_interval = 40
-        else:
-            self.color = (255, 0, 0)
-            self.speed = 8
-            self.shoot_interval = 20
+    # ------------------------------------------------------------------
+    # Disparo
+    # ------------------------------------------------------------------
+    def shoot_sound(self) -> None:
+        self.sound.play("enemy_shot")
 
-        # Patrones de ataque con tiempo
-        self.pattern_timer += 1
-        if self.pattern_timer >= self.pattern_interval:
-            self.pattern_timer = 0
-            self.current_pattern_index = (self.current_pattern_index + 1) % len(self.patterns)
+    def spawn(self, angle: float, speed: float, x: float | None = None,
+              y: float | None = None, **kwargs) -> Bullet | None:
+        if len(self.bullets) >= MAX_BULLETS:
+            return None
+        bullet = Bullet.from_angle(
+            self.rect.centerx if x is None else x,
+            self.rect.bottom if y is None else y,
+            angle, speed, from_player=False,
+            color=kwargs.pop("color", PHASE_COLORS[self.phase - 1]),
+            radius=kwargs.pop("radius", 5),
+            life=kwargs.pop("life", 10.0),
+            **kwargs,
+        )
+        self.bullets.append(bullet)
+        return bullet
 
-        self.shoot_timer += 1
-        if self.shoot_timer >= self.shoot_interval:
-            self.patterns[self.current_pattern_index]()
-            self.shoot_timer = 0
+    def clear_bullets(self) -> int:
+        count = len(self.bullets)
+        if self.particles is not None:
+            for bullet in self.bullets[::10]:
+                self.particles.burst(bullet.x, bullet.y, bullet.color, 3, 70, 0.35, 2)
+        self.bullets.clear()
+        self.active_attacks.clear()
+        return count
 
-        # Music sync
-        if music_time is not None:
-            for t, pattern in self.attack_schedule[:]:
-                if abs(t - music_time) < 0.05:
-                    pattern()
-                    self.attack_schedule.remove((t, pattern))
+    # ------------------------------------------------------------------
+    # Fases
+    # ------------------------------------------------------------------
+    def _check_phase(self) -> None:
+        ratio = self.health / self.max_health
+        new_phase = 3 if ratio <= BOSS_PHASE_HP[1] else 2 if ratio <= BOSS_PHASE_HP[0] else 1
+        if new_phase > self.phase:
+            self.phase = new_phase
+            self.transition = BOSS_TRANSITION
+            self.flash = 0.6
+            self.clear_bullets()
+            self.sound.play("phase")
+            if self.particles is not None:
+                self.particles.ring(self.rect.centerx, self.rect.centery, WHITE, 46, 340)
+                self.particles.burst(self.rect.centerx, self.rect.centery,
+                                     PHASE_COLORS[self.phase - 1], 60, 300, 1.0, 6)
+            return True
+        return False
 
+    # ------------------------------------------------------------------
+    # Bucle
+    # ------------------------------------------------------------------
+    def update(self, dt: float, screen_width: int, screen_height: int, music_state=None):
+        self.screen_width = screen_width
+        self.time += dt
+        self.hit_flash = max(0.0, self.hit_flash - dt)
+        self.flash = max(0.0, self.flash - dt)
+        self.transition = max(0.0, self.transition - dt)
+
+        # Movimiento senoidal: se mantiene en la zona alta de la pantalla.
+        span = max(80.0, screen_width * 0.38 - self.rect.width)
+        self.rect.centerx = screen_width / 2 + math.sin(self.time * 0.45) * span
+        self.rect.centery = 92 + math.sin(self.time * 1.15) * 20
+        self.rect.clamp_ip(pygame.Rect(0, 0, screen_width, screen_height // 2))
+
+        for attack in self.active_attacks:
+            attack.update(dt)
+        self.active_attacks = [a for a in self.active_attacks if not a.done]
+
+        if music_state is not None:
+            # En las partes tranquilas se ataca una vez por compás; en el
+            # clímax, en cada beat (o dos patrones a la vez).
+            spawn_every = (4, 2, 1, 1)[music_state.tier]
+            if (music_state.beat and music_state.beat_index != self._last_beat
+                    and music_state.beat_index % spawn_every == 0
+                    and self.transition <= 0):
+                for attack in pick_attacks(self, music_state, self.rng):
+                    self.active_attacks.append(attack)
+                self.angle += 0.28
+            self._last_beat = music_state.beat_index
+
+            if music_state.tier > self._last_tier and self.transition <= 0:
+                # Un "drop" musical se nota: destello y un anillo extra.
+                self.flash = 0.35
+                RingAttack(self, music_state).fire(0.0)
+            self._last_tier = music_state.tier
+
+        bounds = (-40, -40, screen_width + 40, screen_height + 40)
         for bullet in self.bullets:
-            bullet.update()
-        self.bullets = [b for b in self.bullets if 0 <= b.rect.y <= 900]
-        
-        
-    def shoot_wave(self):
-        self.sound_manager.play("enemy_shoot")
-        for i in range(-3, 4):
-            dx = math.sin(i)
-            dy = 1
-            bullet = Bullet(self.rect.centerx + i * 15, self.rect.bottom, dx, dy, from_player=False)
-            self.bullets.append(bullet)
+            bullet.update(dt, self.player, bounds)
+        self.bullets = [b for b in self.bullets if not b.dead]
 
-    def shoot_crossburst(self):
-        self.sound_manager.play("enemy_shoot")
-        directions = [(1, 0), (-1, 0), (0, 1), (0, -1),
-                      (1, 1), (-1, 1), (1, -1), (-1, -1)]
-        for dx, dy in directions:
-            bullet = Bullet(self.rect.centerx, self.rect.centery, dx * 6, dy * 6, from_player=False)
-            self.bullets.append(bullet)
+    def take_damage(self, amount: int) -> int:
+        if self.dead or self.transition > 0:
+            return 0
+        before = self.health
+        self.health = max(0, self.health - amount)
+        self.hit_flash = 0.07
+        self._check_phase()
+        if self.health <= 0:
+            self.dead = True
+            self.clear_bullets()
+        return before - self.health
 
-    def shoot_multiple_flower(self):
-        offset = random.uniform(0, 2 * math.pi)
-        now = pygame.time.get_ticks()
+    def is_dead(self) -> bool:
+        return self.dead
 
-        if self.health > self.max_health * 0.66:
-            n_flores = 3
-            delay = 500
-        elif self.health > self.max_health * 0.33:
-            n_flores = 5
-            delay = 300
-        else:
-            n_flores = 7
-            delay = 100
+    # ------------------------------------------------------------------
+    # Dibujo
+    # ------------------------------------------------------------------
+    def draw(self, screen: pygame.Surface, music_state=None) -> None:
+        color = PHASE_COLORS[self.phase - 1]
+        cx, cy = self.rect.center
+        energy = music_state.energy if music_state else 0.5
+        pulse = 1.0 - (music_state.beat_phase if music_state else 0.0)
+        aura = int(58 + energy * 34 + pulse * 16)
+        dark = tuple(c // 4 for c in color)
+        pygame.draw.circle(screen, dark, (int(cx), int(cy)), aura, 2)
+        pygame.draw.circle(screen, tuple(c // 2 for c in color),
+                           (int(cx), int(cy)), aura - 12, 1)
 
-        if now - self.last_flower_shot >= delay:
-            self.last_flower_shot = now
-            for j in range(n_flores):
-                for i in range(8):
-                    angle = i * (2 * math.pi / 8) + offset + j * 0.2
-                    dx = math.cos(angle)
-                    dy = math.sin(angle)
-                    bullet = Bullet(self.rect.centerx, self.rect.centery, dx * 4, dy * 4, from_player=False)
-                    self.bullets.append(bullet)
-            self.sound_manager.play("enemy_shoot")
+        screen.blit(self.flash_image if self.hit_flash > 0 else self.image, self.rect)
+        if self.transition > 0:
+            alpha = int(120 * (0.5 + 0.5 * math.sin(self.transition * 30)))
+            overlay = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+            overlay.fill((*WHITE, alpha))
+            screen.blit(overlay, self.rect)
 
-    def shoot_flower(self):
-        num_bullets = 24
-        angle_step = 360 / num_bullets
-        for i in range(num_bullets):
-            angle = math.radians(i * angle_step)
-            dx = math.cos(angle)
-            dy = math.sin(angle)
-            bullet = Bullet(self.rect.centerx, self.rect.centery, dx * 5, dy * 5, from_player=False)
-            self.bullets.append(bullet)
-        self.sound_manager.play("enemy_shoot")
-
-    def shoot_spiral(self):
-        dx_player = self.player.rect.centerx - self.rect.centerx
-        dy_player = self.player.rect.centery - self.rect.centery
-        base_angle = math.atan2(dy_player, dx_player)
-
-        for i in range(25):
-            angle = base_angle + self.angle + i * (math.pi / 20)
-            dx = math.cos(angle)
-            dy = math.sin(angle)
-            bullet = Bullet(self.rect.centerx, self.rect.centery, dx * 9, dy * 9, from_player=False)
-            self.bullets.append(bullet)
-
-        self.angle += math.pi / 10
-        self.sound_manager.play("enemy_shoot")
-
-    def draw(self, screen):
-        pygame.draw.rect(screen, self.color, self.rect)
+        self.draw_health_bar(screen)
         for bullet in self.bullets:
             bullet.draw(screen)
-        self.draw_health_bar(screen)
 
-    def draw_health_bar(self, screen):
-        
-        screen.blit(self.image, self.rect)
-        
-        bar_width = self.rect.width
-        bar_height = 8
-        fill = int(bar_width * (self.health / self.max_health))
-        border_rect = pygame.Rect(self.rect.x, self.rect.y - 20, bar_width, bar_height)
-        fill_rect = pygame.Rect(self.rect.x, self.rect.y - 20, fill, bar_height)
-        pygame.draw.rect(screen, (255, 0, 0), fill_rect)
-        pygame.draw.rect(screen, (255, 255, 255), border_rect, 2)
-
-    def take_damage(self, amount):
-        self.health -= amount
-        self.health = max(0, self.health)
-
-    def is_dead(self):
-        return self.health <= 0
+    def draw_health_bar(self, screen: pygame.Surface) -> None:
+        bar_width = max(120, self.rect.width * 2)
+        fill = int(bar_width * self.health / self.max_health)
+        x = self.rect.centerx - bar_width // 2
+        y = self.rect.top - 26
+        pygame.draw.rect(screen, (40, 12, 30), (x, y, bar_width, 9))
+        pygame.draw.rect(screen, RED, (x, y, fill, 9))
+        pygame.draw.rect(screen, WHITE, (x - 1, y - 1, bar_width + 2, 11), 1)

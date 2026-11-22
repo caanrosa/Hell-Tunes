@@ -1,0 +1,99 @@
+"""Configuración central de Hell Tunes.
+
+Todas las constantes compartidas viven aquí para no tener números mágicos
+repetidos en los distintos módulos.
+"""
+
+from __future__ import annotations
+
+import os
+
+# ---------------------------------------------------------------------------
+# Rutas
+# ---------------------------------------------------------------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+SOUNDS_DIR = os.path.join(ASSETS_DIR, "sounds")
+
+DEFAULT_MUSIC = os.path.join(ASSETS_DIR, "Battle_Againts_A_True_Hero.mp3")
+BOSS_IMAGE = os.path.join(ASSETS_DIR, "Boss.png")
+
+SOUND_FILES = {
+    "player_shot": "mus_sfx_a_bullet.wav",
+    "enemy_shot": "snd_spearappear.wav",
+    "enemy_hit": "snd_mtt_hit.wav",
+    "player_hit": "snd_hurt1.wav",
+    "phase": "snd_spearappear.wav",
+    "bomb": "snd_hurt1.wav",
+}
+
+# ---------------------------------------------------------------------------
+# Pantalla
+# ---------------------------------------------------------------------------
+WIDTH = 1200
+HEIGHT = 900
+FPS = 60
+MAX_DT = 1 / 30  # evita "tunelización" si el juego se congela un instante
+
+# ---------------------------------------------------------------------------
+# Paleta (neón)
+# ---------------------------------------------------------------------------
+BG = (8, 6, 20)
+GRID = (38, 26, 74)
+WHITE = (238, 240, 255)
+CYAN = (80, 240, 255)
+MAGENTA = (255, 80, 210)
+YELLOW = (255, 220, 90)
+ORANGE = (255, 150, 60)
+RED = (255, 70, 90)
+GREEN = (110, 255, 170)
+PURPLE = (150, 110, 255)
+
+PHASE_COLORS = (CYAN, ORANGE, RED)
+
+# ---------------------------------------------------------------------------
+# Dificultad
+# ---------------------------------------------------------------------------
+DIFFICULTIES = {
+    "FÁCIL": {
+        "lives": 6,
+        "boss_hp": 420,
+        "bullet_speed": 0.80,
+        "density": 0.70,
+        "graze_radius": 26,
+        "player_speed": 330,
+    },
+    "NORMAL": {
+        "lives": 4,
+        "boss_hp": 700,
+        "bullet_speed": 1.00,
+        "density": 1.00,
+        "graze_radius": 20,
+        "player_speed": 350,
+    },
+    "DIFÍCIL": {
+        "lives": 3,
+        "boss_hp": 1000,
+        "bullet_speed": 1.18,
+        "density": 1.35,
+        "graze_radius": 16,
+        "player_speed": 360,
+    },
+}
+DIFFICULTY_ORDER = tuple(DIFFICULTIES)
+
+# ---------------------------------------------------------------------------
+# Jugador
+# ---------------------------------------------------------------------------
+PLAYER_HITBOX = 4.5          # hitbox real: mucho menor que el sprite
+PLAYER_SHOOT_INTERVAL = 0.075
+PLAYER_INVULNERABLE = 2.5
+BOMB_COOLDOWN = 9.0
+BOMB_DAMAGE = 90
+
+# ---------------------------------------------------------------------------
+# Jefe
+# ---------------------------------------------------------------------------
+BOSS_SIZE = (110, 84)
+BOSS_PHASE_HP = (0.66, 0.33)  # umbrales de vida para fase 2 y 3
+BOSS_TRANSITION = 1.6         # segundos de invulnerabilidad al cambiar de fase

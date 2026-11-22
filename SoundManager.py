@@ -1,26 +1,115 @@
+"""Gestor de sonido tolerante a fallos.
+
+El original asumía que los cinco archivos de sonido existían y que el mixer
+estaba disponible: bastaba un archivo movido para que el juego no arrancara.
+Ahora cada sonido tiene un sustituto silencioso y las reproducciones se
+limitan para no saturar el mixer cuando hay cientos de balas.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+
 import pygame
 
+from config import SOUND_FILES, SOUNDS_DIR
+
+VOLUMES = {
+    "player_shot": 0.10,
+    "enemy_shot": 0.10,
+    "enemy_hit": 0.08,
+    "player_hit": 0.28,
+    "phase": 0.22,
+    "bomb": 0.30,
+}
+
+MIN_GAP = {
+    "player_shot": 0.045,
+    "enemy_shot": 0.070,
+    "enemy_hit": 0.030,
+    "player_hit": 0.20,
+    "phase": 0.30,
+    "bomb": 0.30,
+}
+
+
 class SoundManager:
-    def __init__(self):
-        pygame.mixer.init()
+    def __init__(self, music_path: str | None = None):
+        self.enabled = False
+        try:
+            if not pygame.mixer.get_init():
+                pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+            self.enabled = True
+        except Exception as exc:
+            print(f"[sonido] Mixer no disponible: {exc}. El juego seguirá sin audio.")
 
-        # Ruta base de los sonidos
-        base_path = "assets/sounds/"
+        self.sounds: dict[str, pygame.mixer.Sound | None] = {}
+        self._last_played: dict[str, float] = {}
+        self._silent = self._make_silent_sound() if self.enabled else None
 
-        # Cargar sonidos individualmente
-        self.sounds = {
-            "player_shoot": pygame.mixer.Sound(base_path + "mus_sfx_a_bullet.wav"),
-            "enemy_shoot": pygame.mixer.Sound(base_path + "snd_spearappear.wav"),
-            "enemy_hit": pygame.mixer.Sound(base_path + "snd_mtt_hit.wav"),
-            "player_hit": pygame.mixer.Sound(base_path + "snd_hurt1.wav"),
-        }
+        for name, filename in SOUND_FILES.items():
+            path = os.path.join(SOUNDS_DIR, filename)
+            try:
+                sound = pygame.mixer.Sound(path) if self.enabled else None
+                if sound is not None:
+                    sound.set_volume(VOLUMES.get(name, 0.15))
+                self.sounds[name] = sound
+            except Exception as exc:
+                print(f"[sonido] No se pudo cargar {filename}: {exc}")
+                self.sounds[name] = self._silent
 
-        # Asignar volúmenes personalizados (0.0 a 1.0)
-        self.sounds["player_shoot"].set_volume(0.02)
-        self.sounds["enemy_shoot"].set_volume(0.08)
-        self.sounds["enemy_hit"].set_volume(0.05)
-        self.sounds["player_hit"].set_volume(0.05)
+        self.music_path = music_path
+        self.music_volume = 0.22
 
-    def play(self, sound_name):
-        if sound_name in self.sounds:
-            self.sounds[sound_name].play()
+    @staticmethod
+    def _make_silent_sound():
+        try:
+            import numpy as np
+            import pygame.sndarray
+            return pygame.sndarray.make_sound(np.zeros((512, 2), dtype=np.int16))
+        except Exception:
+            return None
+
+    def play(self, name: str) -> None:
+        if not self.enabled:
+            return
+        now = time.perf_counter()
+        if now - self._last_played.get(name, -1.0) < MIN_GAP.get(name, 0.05):
+            return
+        sound = self.sounds.get(name)
+        if sound is not None:
+            sound.play()
+            self._last_played[name] = now
+
+    def play_music(self, path: str | None = None, loops: int = -1) -> bool:
+        path = path or self.music_path
+        self.music_path = path
+        if not self.enabled or not path or not os.path.isfile(path):
+            print(f"[sonido] No se reproducirá música: {path}")
+            return False
+        try:
+            pygame.mixer.music.load(path)
+            pygame.mixer.music.set_volume(self.music_volume)
+            pygame.mixer.music.play(loops)
+            return True
+        except Exception as exc:
+            print(f"[sonido] No se pudo reproducir la música: {exc}")
+            return False
+
+    def stop_music(self) -> None:
+        if self.enabled:
+            pygame.mixer.music.stop()
+
+    def pause_music(self, pause: bool) -> None:
+        if not self.enabled:
+            return
+        if pause and pygame.mixer.music.get_busy():
+            pygame.mixer.music.pause()
+        elif not pause:
+            pygame.mixer.music.unpause()
+
+    def set_music_volume(self, volume: float) -> None:
+        self.music_volume = max(0.0, min(1.0, volume))
+        if self.enabled:
+            pygame.mixer.music.set_volume(self.music_volume)

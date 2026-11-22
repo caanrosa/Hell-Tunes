@@ -1,55 +1,157 @@
+"""Jugador: nave con hitbox pequeña, modo concentración y bomba.
+
+Novedades respecto a la versión original: vidas, movimiento independiente del
+framerate, disparo automático, graze (rozar balas suma puntos), modo enfoque
+(Shift) con hitbox visible y una bomba que limpia la pantalla.
+"""
+
+from __future__ import annotations
+
+import math
+
 import pygame
+
 from Bullet import Bullet
+from config import (CYAN, GREEN, PLAYER_HITBOX, PLAYER_INVULNERABLE,
+                    PLAYER_SHOOT_INTERVAL, WHITE, YELLOW)
+
 
 class Player:
-    def __init__(self, x, y, size, speed, screen_width, screen_height, sound_manager):
-        self.rect = pygame.Rect(x, y, size, size)
+    def __init__(self, x: float, y: float, size: int, speed: float,
+                 screen_width: int, screen_height: int, sound_manager,
+                 lives: int = 3, graze_radius: int = 20, particles=None):
+        self.rect = pygame.Rect(int(x), int(y), size, size)
+        self.size = size
         self.speed = speed
-        self.bullets = []
         self.screen_width = screen_width
         self.screen_height = screen_height
-        self.cooldown = 0
-        self.immunity_timer = 0
-        self.immunity_duration = 20
-        self.sound_manager = sound_manager  
+        self.sound = sound_manager
+        self.particles = particles
 
-    def update(self, keys):
-        if keys[pygame.K_LEFT] and self.rect.left > 0:
-            self.rect.x -= self.speed
-        if keys[pygame.K_RIGHT] and self.rect.right < self.screen_width:
-            self.rect.x += self.speed
-        if keys[pygame.K_UP] and self.rect.top > 0:
-            self.rect.y -= self.speed
-        if keys[pygame.K_DOWN] and self.rect.bottom < self.screen_height:
-            self.rect.y += self.speed
+        self.lives = lives
+        self.max_lives = lives
+        self.alive = True
+        self.invuln = 0.0
+        self.cooldown = 0.0
+        self.bomb_cooldown = 0.0
+        self.bomb_requested = False
+        self.focused = False
+        self.power = 1
+        self.graze = 0
+        self.bullets: list[Bullet] = []
+        self._trail_timer = 0.0
 
-        if keys[pygame.K_SPACE] and self.cooldown == 0:
+    @property
+    def centerx(self) -> float:
+        return self.rect.centerx
+
+    @property
+    def centery(self) -> float:
+        return self.rect.centery
+
+    def update(self, dt: float, keys, music_state=None, target=None) -> None:
+        self.cooldown = max(0.0, self.cooldown - dt)
+        self.bomb_cooldown = max(0.0, self.bomb_cooldown - dt)
+        self.invuln = max(0.0, self.invuln - dt)
+
+        self.focused = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
+        speed = self.speed * (0.42 if self.focused else 1.0)
+        dx = int(bool(keys[pygame.K_RIGHT] or keys[pygame.K_d])) - int(bool(keys[pygame.K_LEFT] or keys[pygame.K_a]))
+        dy = int(bool(keys[pygame.K_DOWN] or keys[pygame.K_s])) - int(bool(keys[pygame.K_UP] or keys[pygame.K_w]))
+        if dx and dy:
+            inv = 1 / math.sqrt(2)
+            dx, dy = dx * inv, dy * inv
+        self.rect.x += dx * speed * dt
+        self.rect.y += dy * speed * dt
+        self.rect.clamp_ip(pygame.Rect(0, 0, self.screen_width, self.screen_height))
+
+        if (keys[pygame.K_SPACE] or keys[pygame.K_z]) and self.cooldown <= 0 and self.alive:
             self.shoot()
-            self.cooldown = 10
+            self.cooldown = PLAYER_SHOOT_INTERVAL
 
-        if self.cooldown > 0:
-            self.cooldown -= 1
+        if (keys[pygame.K_x] or keys[pygame.K_LCTRL]) and self.bomb_cooldown <= 0 and self.alive:
+            self.bomb_requested = True
+            self.bomb_cooldown = 9.0
 
-        if self.immunity_timer > 0:
-            self.immunity_timer -= 1
+        self._trail_timer -= dt
+        if self._trail_timer <= 0 and self.particles is not None and self.alive:
+            self._trail_timer = 0.035
+            self.particles.trail(self.rect.centerx, self.rect.bottom, CYAN)
 
         for bullet in self.bullets:
-            bullet.update()
-        self.bullets = [b for b in self.bullets if b.rect.y >= 0]
+            bullet.update(dt, target, bounds=(0, 0, self.screen_width, self.screen_height))
+        self.bullets = [b for b in self.bullets if not b.dead]
 
-    def shoot(self):
-        bullet = Bullet(self.rect.centerx, self.rect.top, 0, -10, from_player=True)
-        self.bullets.append(bullet)
-        self.sound_manager.play("player_shoot")  
+    def consume_bomb(self) -> bool:
+        value = self.bomb_requested
+        self.bomb_requested = False
+        return value
 
-    def draw(self, screen):
-        color = (0, 255, 0) if self.immunity_timer == 0 else (0, 100, 0)
-        pygame.draw.rect(screen, color, self.rect)
+    def shoot(self) -> None:
+        x, y = self.rect.centerx, self.rect.top
+        speed = 760.0
+        # Las balas del jugador giran un poco hacia el jefe: así el reto está
+        # en esquivar la música, no en la puntería con un teclado.
+        aim = {"from_player": True, "radius": 5, "homing": 2.4, "life": 4.0}
+        if self.power == 1:
+            self.bullets.append(Bullet(x, y, 0, -speed, **aim))
+        elif self.power == 2:
+            self.bullets.append(Bullet(x - 9, y, 0, -speed, **aim))
+            self.bullets.append(Bullet(x + 9, y, 0, -speed, **aim))
+        else:
+            for offset in (-15, 0, 15):
+                angle = -math.pi / 2 + (offset / 15) * 0.10
+                self.bullets.append(Bullet.from_angle(x + offset, y, angle, speed, **aim))
+        self.sound.play("player_shot")
+
+    def take_damage(self) -> bool:
+        """Devuelve True si la bala causó daño real."""
+        if self.invuln > 0 or not self.alive:
+            return False
+        self.lives -= 1
+        self.invuln = PLAYER_INVULNERABLE
+        self.power = max(1, self.power - 1)
+        if self.lives <= 0:
+            self.lives = 0
+            self.alive = False
+        return True
+
+    def add_graze(self) -> None:
+        self.graze += 1
+        if self.graze % 35 == 0:
+            self.power = min(3, self.power + 1)
+
+    def draw(self, screen: pygame.Surface) -> None:
         for bullet in self.bullets:
             bullet.draw(screen)
+        if not self.alive:
+            return
 
-    def take_damage(self):
-        if self.immunity_timer == 0:
-            self.immunity_timer = self.immunity_duration
-            return True
-        return False
+        # Parpadeo mientras dura la invulnerabilidad.
+        if self.invuln > 0 and int(self.invuln * 14) % 2 == 0:
+            return
+
+        cx, cy = self.rect.center
+        w, h = self.rect.size
+        body = [(cx, cy - h * 0.55), (cx + w * 0.42, cy + h * 0.42),
+                (cx + w * 0.16, cy + h * 0.25), (cx, cy + h * 0.52),
+                (cx - w * 0.16, cy + h * 0.25), (cx - w * 0.42, cy + h * 0.42)]
+        pygame.draw.polygon(screen, (10, 30, 50), [(cx + (x - cx) * 1.18, cy + (y - cy) * 1.18) for x, y in body])
+        pygame.draw.polygon(screen, CYAN, body)
+        pygame.draw.polygon(screen, WHITE,
+                            [(cx, cy - h * 0.42), (cx + w * 0.12, cy + h * 0.16),
+                             (cx - w * 0.12, cy + h * 0.16)])
+        pygame.draw.polygon(screen, YELLOW,
+                            [(cx - w * 0.30, cy + h * 0.34), (cx - w * 0.16, cy + h * 0.18),
+                             (cx - w * 0.16, cy + h * 0.44)])
+
+        if self.invuln > 0:
+            pygame.draw.circle(screen, GREEN, (int(cx), int(cy)), int(self.size * 0.85), 2)
+        if self.focused:
+            pygame.draw.circle(screen, (180, 255, 220), (int(cx), int(cy)), 14, 1)
+            pygame.draw.line(screen, WHITE, (cx - 20, cy), (cx - 7, cy), 1)
+            pygame.draw.line(screen, WHITE, (cx + 7, cy), (cx + 20, cy), 1)
+            pygame.draw.line(screen, WHITE, (cx, cy - 20), (cx, cy - 7), 1)
+            pygame.draw.line(screen, WHITE, (cx, cy + 7), (cx, cy + 20), 1)
+        pygame.draw.circle(screen, YELLOW if self.focused else WHITE,
+                           (int(cx), int(cy)), int(PLAYER_HITBOX))

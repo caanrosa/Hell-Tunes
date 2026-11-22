@@ -1,0 +1,267 @@
+"""Análisis musical sin librosa.
+
+La idea del juego es que los ataques sigan a la música, así que necesitamos
+saber dónde están los golpes (beats), qué tan enérgica es la canción y cuándo
+hay un cambio brusco (onsets). Todo eso se calcula aquí con numpy:
+
+  1. Se decodifica el MP3 con pygame.mixer.Sound + pygame.sndarray.
+  2. Se calcula la energía (RMS) y el flujo espectral (STFT) por ventana.
+  3. Los picos de flujo espectral son los "onsets" (golpes/acentos).
+  4. La autocorrelación de ese tren de onsets da el tempo (BPM).
+  5. Se busca la fase que mejor alinea la rejilla de beats con los onsets.
+
+El resultado se guarda en un archivo .npz junto a la música para no volver a
+analizar 157 segundos de audio cada vez que se inicia el juego.
+
+Si falta el archivo de música (o numpy), se genera una pista sintética para
+que el juego siga siendo jugable.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+import numpy as np
+import pygame
+import pygame.sndarray
+
+from config import DEFAULT_MUSIC
+
+TARGET_SR = 22050   # suficiente para análisis rítmico y mitad de memoria
+FRAME_SIZE = 1024   # ~46 ms por ventana
+HOP_SIZE = 512      # ~23 ms entre ventanas
+CACHE_VERSION = "5"
+
+
+@dataclass
+class MusicAnalysis:
+    """Datos precalculados de una canción."""
+
+    duration: float
+    bpm: float
+    beat_times: np.ndarray
+    onset_times: np.ndarray
+    energy: np.ndarray
+    intensity: np.ndarray
+    frame_rate: float
+    source: str = ""
+
+    def sample(self, t: float) -> tuple[float, float]:
+        """Devuelve (energía, intensidad) en el segundo *t*."""
+        if len(self.energy) == 0:
+            return 0.5, 0.5
+        i = int(t * self.frame_rate)
+        if i < 0 or i >= len(self.energy):
+            return 0.0, 0.0
+        return float(self.energy[i]), float(self.intensity[i])
+
+
+# ---------------------------------------------------------------------------
+# Carga y preprocesamiento
+# ---------------------------------------------------------------------------
+def _load_mono(path: str) -> tuple[np.ndarray, float] | None:
+    """Carga el audio como mono float32 a TARGET_SR Hz."""
+    if not os.path.isfile(path):
+        return None
+    try:
+        sound = pygame.mixer.Sound(path)
+        samples = pygame.sndarray.array(sound)
+    except Exception as exc:  # codec no soportado, archivo corrupto, etc.
+        print(f"[audio] No se pudo decodificar {path}: {exc}")
+        return None
+
+    if samples.ndim == 2:
+        mono = samples.mean(axis=1, dtype=np.float32)
+    else:
+        mono = samples.astype(np.float32)
+    mono /= 32768.0
+
+    length = max(sound.get_length(), 0.001)
+    original_sr = samples.shape[0] / length
+    if abs(original_sr - TARGET_SR) > 1:
+        target_len = max(1, int(round(len(mono) * TARGET_SR / original_sr)))
+        indices = np.linspace(0, len(mono) - 1, target_len).astype(np.int64)
+        mono = mono[indices]
+
+    return np.ascontiguousarray(mono), TARGET_SR
+
+
+def _normalize(x: np.ndarray, lo: int = 5, hi: int = 96) -> np.ndarray:
+    """Normaliza con percentiles para ignorar picos aislados."""
+    a, b = np.percentile(x, (lo, hi))
+    return np.clip((x - a) / max(b - a, 1e-8), 0.0, 1.0).astype(np.float32)
+
+
+def _moving_average(x: np.ndarray, size: int) -> np.ndarray:
+    size = max(1, int(size))
+    kernel = np.ones(size, dtype=np.float32) / size
+    return np.convolve(x, kernel, mode="same").astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# Análisis principal
+# ---------------------------------------------------------------------------
+def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
+    data = _load_mono(path)
+    if data is None:
+        return synthetic_analysis()
+
+    mono, sr = data
+    frame_rate = sr / HOP_SIZE
+    duration = len(mono) / sr
+    padded = np.pad(mono, (0, FRAME_SIZE))
+    windows = np.lib.stride_tricks.sliding_window_view(padded, FRAME_SIZE)[::HOP_SIZE]
+
+    # Energía por ventana (RMS).
+    rms = np.sqrt(np.mean(windows * windows, axis=1) + 1e-10)
+    energy = _normalize(rms)
+    del rms
+
+    # Flujo espectral: cuánta energía aparece en frecuencias nuevas.
+    windowed = windows * np.hanning(FRAME_SIZE).astype(np.float32)
+    spectrum = np.abs(np.fft.rfft(windowed, n=FRAME_SIZE, axis=1))
+    del windows, windowed
+    delta = spectrum[1:] - spectrum[:-1]
+    flux = np.concatenate((np.zeros(1, dtype=np.float32), np.sum(np.maximum(delta, 0), axis=1)))
+    del spectrum, delta
+    flux = _normalize(flux)
+
+    # Intensidad: suavizado lento de la energía + densidad de onsets.
+    # Se usa el rango (percentil) de ese valor, no su valor absoluto: así
+    # cualquier canción reparte sus momentos tranquilos y sus clímax entre
+    # los cuatro tiers en vez de saturar el último durante medio tema.
+    smooth_energy = _moving_average(energy, frame_rate * 1.6)
+    onset_density = _moving_average(flux, frame_rate * 2.5)
+    combined = 0.78 * smooth_energy + 0.22 * onset_density
+    rank = np.argsort(np.argsort(combined)) / max(1, len(combined) - 1)
+    energy_rank = _normalize(smooth_energy, lo=5, hi=95)
+    intensity = _moving_average(0.72 * rank + 0.28 * energy_rank,
+                               frame_rate * 0.35).astype(np.float32)
+
+    # Onsets: máximos locales por encima de la media local.
+    local_mean = _moving_average(flux, frame_rate * 0.8)
+    min_gap = max(1, int(0.11 * frame_rate))
+    onset_frames: list[int] = []
+    for i in range(1, len(flux) - 1):
+        if (flux[i] > flux[i - 1] and flux[i] >= flux[i + 1]
+                and flux[i] > local_mean[i] * 1.45 + 0.06
+                and flux[i] > 0.18):
+            if not onset_frames or i - onset_frames[-1] >= min_gap:
+                onset_frames.append(i)
+    onset_times = np.array(onset_frames, dtype=np.float32) / frame_rate
+
+    # Tempo: autocorrelación del flujo espectral, limitada a 70..180 BPM.
+    env = flux - float(flux.mean())
+    min_lag = max(2, int(60 / 180 * frame_rate))
+    max_lag = min(len(env) - 2, int(60 / 70 * frame_rate))
+    lags = np.arange(min_lag, max_lag + 1)
+    scores = np.array([np.dot(env[:-lag], env[lag:]) for lag in lags])
+    best_lag = float(lags[int(np.argmax(scores))])
+    bpm = 60.0 * frame_rate / best_lag
+
+    # Corregir armónicos: preferimos un tempo musical (90..165 BPM).
+    if bpm < 90 and bpm * 2 <= 180:
+        bpm *= 2
+    elif bpm > 165 and bpm / 2 >= 70:
+        bpm /= 2
+
+    # Fase: alinear el primer beat con los onsets más fuertes.
+    period = 60.0 / bpm * frame_rate
+    candidates = np.linspace(0, period, 160, endpoint=False)
+    best_score, best_phase = -1.0, 0.0
+    for phase in candidates:
+        idx = np.arange(int(phase), len(flux), period).astype(np.int64)
+        score = float(flux[idx].sum())
+        if score > best_score:
+            best_score, best_phase = score, float(phase)
+
+    beat_times = np.arange(best_phase / frame_rate, duration, 60.0 / bpm, dtype=np.float32)
+    print(f"[audio] {os.path.basename(path)}: {duration:.1f}s, {bpm:.1f} BPM, "
+          f"{len(beat_times)} beats, {len(onset_times)} onsets")
+
+    return MusicAnalysis(
+        duration=duration,
+        bpm=bpm,
+        beat_times=beat_times,
+        onset_times=onset_times,
+        energy=energy,
+        intensity=intensity,
+        frame_rate=frame_rate,
+        source=os.path.basename(path),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Fallback y caché
+# ---------------------------------------------------------------------------
+def synthetic_analysis(duration: float = 157.0, bpm: float = 128.0) -> MusicAnalysis:
+    """Pista sintética para jugar aunque no haya archivo de música."""
+    frame_rate = TARGET_SR / HOP_SIZE
+    n = int(duration * frame_rate)
+    t = np.arange(n, dtype=np.float32) / frame_rate
+    beat_period = 60.0 / bpm
+    kick = np.exp(-((t % beat_period) * 9.0)) ** 2
+    swell = 0.5 + 0.5 * np.sin(t * 2 * np.pi / 24.0)
+    energy = _normalize(0.35 + 0.5 * swell + 0.35 * kick)
+    intensity = np.clip(energy * 0.85 + 0.1, 0, 1).astype(np.float32)
+    beat_times = np.arange(0, duration, beat_period, dtype=np.float32)
+    print(f"[audio] Usando pista sintética ({bpm:.0f} BPM)")
+    return MusicAnalysis(duration, bpm, beat_times, beat_times, energy,
+                         intensity, frame_rate, "sintética")
+
+
+def _cache_path(path: str) -> str:
+    folder = os.path.dirname(os.path.abspath(path))
+    return os.path.join(folder, ".helltunes_analysis.npz")
+
+
+def _cache_key(path: str) -> str:
+    try:
+        st = os.stat(path)
+        stamp = f"{st.st_size}:{int(st.st_mtime)}"
+    except OSError:
+        stamp = "missing"
+    return f"{CACHE_VERSION}|{os.path.abspath(path)}|{stamp}"
+
+
+def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
+    """Lee la caché si es válida; si no, analiza la canción."""
+    cache = _cache_path(path)
+    key = _cache_key(path)
+    if os.path.isfile(cache):
+        try:
+            with np.load(cache, allow_pickle=False) as data:
+                if str(data["key"]) == key:
+                    result = MusicAnalysis(
+                        duration=float(data["duration"]),
+                        bpm=float(data["bpm"]),
+                        beat_times=data["beat_times"],
+                        onset_times=data["onset_times"],
+                        energy=data["energy"],
+                        intensity=data["intensity"],
+                        frame_rate=float(data["frame_rate"]),
+                        source=str(data["source"]),
+                    )
+                    print(f"[audio] Análisis leído de caché: {result.bpm:.1f} BPM")
+                    return result
+        except Exception as exc:
+            print(f"[audio] Caché descartada: {exc}")
+
+    result = analyze(path)
+    try:
+        np.savez_compressed(
+            cache,
+            key=np.array(key),
+            duration=np.array(result.duration),
+            bpm=np.array(result.bpm),
+            beat_times=result.beat_times,
+            onset_times=result.onset_times,
+            energy=result.energy,
+            intensity=result.intensity,
+            frame_rate=np.array(result.frame_rate),
+            source=np.array(result.source),
+        )
+    except Exception as exc:
+        print(f"[audio] No se pudo guardar la caché: {exc}")
+    return result
