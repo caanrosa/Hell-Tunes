@@ -33,6 +33,10 @@ class MusicState:
     beat_phase: float
     tier: int
     section: str
+    # Valores por defecto para analyses antiguos sin bandas.
+    bass: float = 0.5
+    mid: float = 0.5
+    high: float = 0.5
 
 
 class Conductor:
@@ -48,8 +52,11 @@ class Conductor:
         self._last_beat_index = -1
         self._last_half = -1
         self._intensity = 0.0
+        self._scrub_time: float | None = None  # None = reloj normal de la canción
+        bass, mid, high = analysis.sample_bands(0.0)
         self.state = MusicState(0.0, analysis.duration, analysis.bpm, 0.5, 0.0,
-                                False, False, False, -1, 0, 0.0, 0, "INTRO")
+                                False, False, False, -1, 0, 0.0, 0, "INTRO",
+                                bass, mid, high)
 
     def set_time_fn(self, fn) -> None:
         """Permite inyectar un reloj propio (útil en pruebas o para seeks)."""
@@ -66,7 +73,39 @@ class Conductor:
     def reset(self) -> None:
         self._started = False
         self._intensity = 0.0
+        self._scrub_time = None
         self.start()
+
+    @property
+    def scrubbing(self) -> bool:
+        return self._scrub_time is not None
+
+    def seek(self, seconds: float) -> float:
+        """Mueve el reloj musical a *seconds* (modo depuración)."""
+        duration = max(self.analysis.duration, 0.001)
+        self._scrub_time = min(duration - 0.01, max(0.0, float(seconds)))
+        # Forzamos un beat nuevo en la posición de destino para que el jefe
+        # dispare al saltar, en vez de esperar al siguiente beat natural.
+        target = self._beat_index_at(self._scrub_time % duration)
+        self._last_beat_index = target - 1 if target > 0 else 1
+        self._last_half = -1
+        return self._scrub_time
+
+    def scrub(self, delta: float) -> float:
+        """Salta *delta* segundos desde la posición actual (o desde 0)."""
+        current = self._scrub_time if self._scrub_time is not None else (
+            self._time_fn() if self._time_fn else self._music_clock()
+        )
+        return self.seek(current + delta)
+
+    def resume(self) -> float:
+        """Suelta el reloj manual y vuelve a seguir la reproducción real."""
+        position = self._scrub_time or 0.0
+        self._scrub_time = None
+        self._last_pos = -1.0  # evita contar el salto como un bucle
+        self._last_beat_index = -1
+        self._last_half = -1
+        return position
 
     def _music_clock(self) -> float:
         """Posición real de reproducción, con soporte para bucles."""
@@ -89,11 +128,13 @@ class Conductor:
     def update(self, dt: float) -> MusicState:
         if not self._started:
             self.start()
-        song_time = self._time_fn() if self._time_fn else self._music_clock()
+        song_time = (self._scrub_time if self._scrub_time is not None
+                     else self._time_fn() if self._time_fn else self._music_clock())
         duration = max(self.analysis.duration, 0.001)
         local_time = song_time % duration
 
         energy, target = self.analysis.sample(local_time)
+        bass, mid, high = self.analysis.sample_bands(local_time)
         # Ataque rápido, liberación lenta: la intensidad "sube" con la música
         # pero no cae en picado entre dos golpes.
         rate = 3.5 if target > self._intensity else 1.3
@@ -141,5 +182,8 @@ class Conductor:
             beat_phase=beat_phase,
             tier=tier,
             section=section,
+            bass=bass,
+            mid=mid,
+            high=high,
         )
         return self.state

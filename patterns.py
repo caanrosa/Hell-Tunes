@@ -32,6 +32,11 @@ class Attack:
         self.done = False
         self.density = boss.density_mult * (0.70 + 0.35 * state.intensity)
         self.speed = boss.bullet_speed_mult * (0.85 + 0.20 * state.intensity)
+        # Variante discreta: espejo + ligero giro. El patrón se reconoce,
+        # pero no se ve exactamente igual dos veces seguidas.
+        rng = getattr(boss, "rng", None)
+        self.mirror = (1 if rng.random() < 0.5 else -1) if rng else 1
+        self.twist = rng.uniform(-0.4, 0.4) if rng else 0.0
 
     def count(self, base: int) -> int:
         return max(3, int(base * self.density))
@@ -69,7 +74,7 @@ class RingAttack(Attack):
 
     def fire(self, t: float) -> None:
         n = self.count(15)
-        offset = t * 0.9 + self.boss.angle
+        offset = self.mirror * t * 0.9 + self.boss.angle
         for i in range(n):
             self.boss.spawn(offset + TAU * i / n, 150 * self.speed,
                             color=CYAN, radius=6)
@@ -87,7 +92,7 @@ class FanAttack(Attack):
     def fire(self, t: float) -> None:
         n = self.count(5)
         base = _aim(self.boss)
-        spread = 0.95
+        spread = 0.95 + self.twist
         for i in range(n):
             angle = base + (i / (n - 1) - 0.5) * spread
             self.boss.spawn(angle, 215 * self.speed, color=YELLOW, radius=6, style="dart")
@@ -106,7 +111,7 @@ class WaveAttack(Attack):
         n = self.count(7)
         for i in range(n):
             angle = DOWN + (i / (n - 1) - 0.5) * 1.5
-            phase = i * 0.4 + t * 3
+            phase = i * 0.4 + self.mirror * t * 3
             self.boss.spawn(angle, 165 * self.speed, color=(110, 200, 255),
                             radius=5, wave_amp=34 + 12 * math.sin(phase), wave_freq=1.6)
         self.boss.shoot_sound()
@@ -126,9 +131,9 @@ class SpiralAttack(Attack):
     def fire(self, t: float) -> None:
         arms = 2 if self.state.intensity < 0.6 else 3
         for i in range(arms):
-            angle = self.boss.angle + i * TAU / arms + t * 2.2
-            self.boss.spawn(angle, 205 * self.speed, color=MAGENTA, radius=5,
-                            curve=0.35 if self.state.tier >= 2 else 0.0)
+            angle = self.boss.angle + i * TAU / arms + self.mirror * t * 2.2
+            curve = (0.35 if self.state.tier >= 2 else 0.0) * self.mirror
+            self.boss.spawn(angle, 205 * self.speed, color=MAGENTA, radius=5, curve=curve)
         self.boss.angle += 0.32
         if int(t * 18) % 4 == 0:
             self.boss.shoot_sound()
@@ -145,12 +150,13 @@ class FlowerAttack(Attack):
     def fire(self, t: float) -> None:
         petals = self.count(6)
         offset = random.random() * TAU
+        curve_a, curve_b = (1.5, -1.2) if self.mirror > 0 else (-1.5, 1.2)
         for i in range(petals):
             angle = offset + TAU * i / petals
             self.boss.spawn(angle, 175 * self.speed, color=(255, 140, 220),
-                            radius=5, curve=1.5, life=8)
+                            radius=5, curve=curve_a, life=8)
             self.boss.spawn(angle, 215 * self.speed, color=PURPLE,
-                            radius=4, curve=-1.2, life=8)
+                            radius=4, curve=curve_b, life=8)
         self.boss.shoot_sound()
 
 
@@ -163,7 +169,7 @@ class CrossBurstAttack(Attack):
     duration = 1.2
 
     def fire(self, t: float) -> None:
-        offset = t * 0.55 + self.boss.angle
+        offset = self.mirror * t * 0.55 + self.boss.angle
         arms = 8 if self.state.tier < 2 else 10
         for i in range(arms):
             angle = offset + TAU * i / arms
@@ -184,7 +190,7 @@ class BarrierAttack(Attack):
     duration = 1.8
 
     def fire(self, t: float) -> None:
-        gap_center = self.boss.player.rect.centerx + random.uniform(-70, 70)
+        gap_center = self.boss.player.rect.centerx + random.uniform(-70, 70) + self.twist * 90
         gap_center = max(90, min(self.boss.screen_width - 90, gap_center))
         gap = 105 - 18 * self.state.tier
         for x in range(30, self.boss.screen_width - 20, 42):
@@ -207,7 +213,7 @@ class ScatterAttack(Attack):
         n = max(1, self.count(2))
         for _ in range(n):
             x = random.uniform(60, self.boss.screen_width - 60)
-            angle = DOWN + random.uniform(-0.75, 0.75)
+            angle = DOWN + random.uniform(-0.75, 0.75) + self.twist * 0.3
             self.boss.spawn(angle, 120 * self.speed, x=x, y=-15,
                             color=YELLOW, radius=4, accel=0.9, life=7)
         if int(t * 8) % 3 == 0:
@@ -224,12 +230,13 @@ class HomingCometAttack(Attack):
 
     def fire(self, t: float) -> None:
         for i in range(2):
-            angle = _aim(self.boss) + (i - 0.5) * 0.8
+            angle = _aim(self.boss) + (i - 0.5) * 0.8 * self.mirror
             self.boss.spawn(angle, 165 * self.speed, color=(255, 255, 255),
                             radius=7, homing=1.1, life=7)
         n = self.count(12)
         for i in range(n):
-            self.boss.spawn(TAU * i / n + t, 195 * self.speed, color=RED, radius=5)
+            self.boss.spawn(TAU * i / n + self.mirror * t, 195 * self.speed,
+                            color=RED, radius=5)
         self.boss.shoot_sound()
 
 
@@ -244,10 +251,11 @@ class DoubleRingAttack(Attack):
     def fire(self, t: float) -> None:
         n = self.count(12)
         for i in range(n):
-            a = TAU * i / n + t * 0.8
+            a = TAU * i / n + self.mirror * t * 0.8
             self.boss.spawn(a, 185 * self.speed, color=CYAN, radius=5,
                             wave_amp=18, wave_freq=3.0)
-            self.boss.spawn(-a + t, 155 * self.speed, color=MAGENTA, radius=5, curve=0.6)
+            self.boss.spawn(-a + self.mirror * t, 155 * self.speed,
+                            color=MAGENTA, radius=5, curve=0.6 * self.mirror)
         self.boss.shoot_sound()
 
 
@@ -264,14 +272,71 @@ BY_TIER = {
 SIMULTANEOUS = (1, 1, 1, 1)
 
 
+# Preferencia musical: los graves "pesan" (anillos y muros), los agudos
+# "chispean" (espirales y lluvia), los medios mantienen el resto.
+BAND_PREFERENCE = {
+    "bass": (RingAttack, BarrierAttack, CrossBurstAttack, DoubleRingAttack),
+    "high": (SpiralAttack, FanAttack, WaveAttack, ScatterAttack),
+    "mid": (FlowerAttack, HomingCometAttack),
+}
+BAND_OF_CLASS = {cls: band for band, classes in BAND_PREFERENCE.items() for cls in classes}
+
+
+def dominant_band(state) -> str:
+    """Etiqueta de color de la música en este frame."""
+    bass = getattr(state, "bass", 0.5)
+    high = getattr(state, "high", 0.5)
+    # Las bandas están correlacionadas: basta una diferencia pequeña para
+    # que el color musical cambie (0.045 ≈ terciles tras equilibrar bandas).
+    if high - bass > 0.045:
+        return "high"
+    if bass - high > 0.045:
+        return "bass"
+    return "mid"
+
+
 def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
-    """Elige los patrones a ejecutar en este beat."""
+    """Elige patrones con sesgo por banda y sin repetir los recientes."""
     rng = rng or random
-    options = BY_TIER[max(0, min(3, state.tier))]
-    candidates = [cls for cls in options if cls not in
-                  (type(a) for a in boss.active_attacks)]
-    if not candidates:
-        candidates = list(options)
-    count = min(SIMULTANEOUS[state.tier], len(candidates))
-    chosen = rng.sample(candidates, count)
+    options = list(BY_TIER[max(0, min(3, state.tier))])
+    active = {type(a) for a in boss.active_attacks}
+    recent = getattr(boss, "recent_attacks", ())
+    band = dominant_band(state)
+
+    last_cls = recent[-1][1] if recent else None
+    weighted: list[tuple[type[Attack], float]] = []
+    for cls in options:
+        weight = 2.2 if BAND_OF_CLASS.get(cls) == band else 0.5
+        # Un patrón ya activo se penaliza, pero no se prohibe: si no hubiera
+        # alternativa, mejor solaparlo que repetir el inmediatamente anterior.
+        if cls in active:
+            weight *= 0.35
+        if cls is last_cls:
+            weight = 0.0
+        else:
+            for i, (_, recent_cls) in enumerate(recent):
+                if recent_cls is cls:
+                    age = len(recent) - i
+                    weight *= {2: 0.12, 3: 0.4}.get(age, 0.8)
+                    break
+        weighted.append((cls, weight))
+
+    if sum(w for _, w in weighted) <= 1e-6:
+        # No hay alternativa (tier con un solo patrón): se permite repetir.
+        weighted = [(cls, 1.0) for cls in options]
+
+    count = min(SIMULTANEOUS[state.tier], len(weighted))
+    pool = list(weighted)
+    chosen: list[type[Attack]] = []
+    for _ in range(count):
+        roll = rng.random() * sum(w for _, w in pool)
+        accumulated = 0.0
+        for i, (cls, weight) in enumerate(pool):
+            accumulated += weight
+            if roll <= accumulated:
+                chosen.append(cls)
+                pool.pop(i)
+                break
+        else:
+            chosen.append(pool.pop(0)[0])
     return [cls(boss, state) for cls in chosen]

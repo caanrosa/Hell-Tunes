@@ -17,6 +17,8 @@ SOUNDS_DIR = os.path.join(ASSETS_DIR, "sounds")
 
 DEFAULT_MUSIC = os.path.join(ASSETS_DIR, "Battle_Againts_A_True_Hero.mp3")
 BOSS_IMAGE = os.path.join(ASSETS_DIR, "Boss.png")
+SETTINGS_PATH = os.path.join(ASSETS_DIR, ".helltunes_settings.json")
+BEST_PATH = os.path.join(ASSETS_DIR, ".helltunes_best.txt")
 
 SOUND_FILES = {
     "player_shot": "mus_sfx_a_bullet.wav",
@@ -33,7 +35,16 @@ SOUND_FILES = {
 WIDTH = 1200
 HEIGHT = 900
 FPS = 60
+FPS_OPTIONS = (30, 60, 120, 144)
 MAX_DT = 1 / 30  # evita "tunelización" si el juego se congela un instante
+
+# Opciones guardadas entre partidas.
+DEFAULT_SETTINGS = {
+    "music_volume": 0.22,
+    "sfx_volume": 1.0,
+    "fps": 60,
+    "fullscreen": False,
+}
 
 # ---------------------------------------------------------------------------
 # Paleta (neón)

@@ -61,6 +61,9 @@ class SoundManager:
 
         self.music_path = music_path
         self.music_volume = 0.22
+        self.sfx_volume = 1.0
+        self.base_volumes = dict(VOLUMES)
+        self.muted = False
 
     @staticmethod
     def _make_silent_sound():
@@ -82,7 +85,8 @@ class SoundManager:
             sound.play()
             self._last_played[name] = now
 
-    def play_music(self, path: str | None = None, loops: int = -1) -> bool:
+    def play_music(self, path: str | None = None, loops: int = -1,
+                   start: float = 0.0) -> bool:
         path = path or self.music_path
         self.music_path = path
         if not self.enabled or not path or not os.path.isfile(path):
@@ -90,8 +94,8 @@ class SoundManager:
             return False
         try:
             pygame.mixer.music.load(path)
-            pygame.mixer.music.set_volume(self.music_volume)
-            pygame.mixer.music.play(loops)
+            self._apply_volumes()
+            pygame.mixer.music.play(loops, max(0.0, float(start)))
             return True
         except Exception as exc:
             print(f"[sonido] No se pudo reproducir la música: {exc}")
@@ -111,5 +115,23 @@ class SoundManager:
 
     def set_music_volume(self, volume: float) -> None:
         self.music_volume = max(0.0, min(1.0, volume))
-        if self.enabled:
-            pygame.mixer.music.set_volume(self.music_volume)
+        self._apply_volumes()
+
+    def set_sfx_volume(self, volume: float) -> None:
+        """Volumen maestro de efectos: escala el nivel propio de cada sonido."""
+        self.sfx_volume = max(0.0, min(1.0, volume))
+        self._apply_volumes()
+
+    def toggle_mute(self) -> bool:
+        self.muted = not self.muted
+        self._apply_volumes()
+        return self.muted
+
+    def _apply_volumes(self) -> None:
+        if not self.enabled:
+            return
+        factor = 0.0 if self.muted else 1.0
+        pygame.mixer.music.set_volume(self.music_volume * factor)
+        for name, sound in self.sounds.items():
+            if sound is not None:
+                sound.set_volume(self.base_volumes.get(name, 0.15) * self.sfx_volume * factor)

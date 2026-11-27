@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import os
 import random
+from collections import deque
 
 import pygame
 
@@ -52,6 +53,10 @@ class Enemy:
         self.bullets: list[Bullet] = []
         self.active_attacks: list = []
         self.rng = random.Random()
+        # Historial de patrones: evita repetir el inmediatamente anterior y
+        # penaliza los dos anteriores (ver patterns.pick_attacks).
+        self.recent_attacks: deque[tuple[int, type]] = deque(maxlen=6)
+        self.attack_history: list[str] = []
         self.angle = 0.0
         self.time = 0.0
         self.phase = 1
@@ -100,6 +105,8 @@ class Enemy:
                 self.particles.burst(bullet.x, bullet.y, bullet.color, 3, 70, 0.35, 2)
         self.bullets.clear()
         self.active_attacks.clear()
+        # El historial se conserva: limpiarlo en un cambio de fase permitiría
+        # repetir justo el patrón que se acababa de disparar.
         return count
 
     # ------------------------------------------------------------------
@@ -150,12 +157,18 @@ class Enemy:
                     and self.transition <= 0):
                 for attack in pick_attacks(self, music_state, self.rng):
                     self.active_attacks.append(attack)
+                    cls = type(attack)
+                    self.recent_attacks.append((music_state.beat_index, cls))
+                    self.attack_history.append(cls.name)
                 self.angle += 0.28
             self._last_beat = music_state.beat_index
 
             if music_state.tier > self._last_tier and self.transition <= 0:
                 # Un "drop" musical se nota: destello y un anillo extra.
                 self.flash = 0.35
+                # El anillo del drop es un acento musical, no un patrón
+                # elegido: no entra en el historial para no enmascarar el
+                # último patrón real y permitir que se repita.
                 RingAttack(self, music_state).fire(0.0)
             self._last_tier = music_state.tier
 

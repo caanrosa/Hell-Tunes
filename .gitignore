@@ -2,3 +2,4 @@ __pycache__/
 *.py[cod]
 assets/.helltunes_analysis.npz
 assets/.helltunes_best.txt
+assets/.helltunes_settings.json

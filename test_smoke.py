@@ -16,13 +16,15 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame  # noqa: E402
 
-from Main import GAME_OVER, PLAYING, VICTORY, Game  # noqa: E402
+from config import FPS_OPTIONS  # noqa: E402
+from Main import GAME_OVER, OPTIONS, PLAYING, TITLE, VICTORY, Game  # noqa: E402
 
 DT = 1 / 60
 
 
 def main() -> None:
     game = Game()
+    original_settings = dict(game.settings)  # la prueba no debe cambiar tus ajustes
     clock = [0.0]
     game.conductor.set_time_fn(lambda: clock[0])
 
@@ -43,6 +45,9 @@ def main() -> None:
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(10, 10)
     assert game.state == PLAYING, f"estado inesperado: {game.state}"
+    # El piloto automático no esquiva: vidas altas para que la prueba no
+    # dependa de la suerte y se centre en patrones, daño y estados.
+    game.player.lives = 99
 
     # Disparar y esquivar durante 30 s musicales.
     keys[pygame.K_z] = True
@@ -66,6 +71,19 @@ def main() -> None:
     assert game.enemy.health < game.enemy.max_health * 0.8, "el jugador no hizo daño suficiente"
     assert game.conductor.state.beat_index > 50, "no se detectaron beats"
 
+    # Bandas espectrales: el analysis nuevo debe traer graves/medios/agudos.
+    bands = game.analysis.bands
+    assert bands is not None and bands.shape[1] == 3, "faltan bandas espectrales"
+    assert len(bands) == len(game.analysis.energy), "bandas desalineadas con la energía"
+    music = game.conductor.state
+    assert all(0.0 <= v <= 1.0 for v in (music.bass, music.mid, music.high))
+
+    # Anti-repetición: variedad y nunca el mismo patrón dos veces seguidas.
+    history = game.enemy.attack_history
+    assert len(set(history)) >= 4, f"poca variedad de patrones: {history[:20]}"
+    repeats = [(i, a) for i, (a, b) in enumerate(zip(history, history[1:])) if a == b]
+    assert not repeats, f"patrón repetido seguido en {repeats}: {history}"
+
     # Fase 2 y victoria (se aísla al jugador para que no muera por balas
     # residuales mientras comprobamos las transiciones del jefe).
     game.player.invuln = 30.0
@@ -87,7 +105,79 @@ def main() -> None:
     step(2, 1)
     assert game.state == GAME_OVER, f"no se llegó a game over: {game.state}"
 
-    print("[smoke] OK: análisis, patrones, fases, victoria y game over sin errores")
+    # Opciones: volumen, FPS, silencio y navegación.
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+    step(2)
+    assert game.state == TITLE
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_o))
+    step(2)
+    assert game.state == OPTIONS
+
+    music_before = game.settings["music_volume"]
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+    step(2)
+    assert game.settings["music_volume"] > music_before
+    for _ in range(2):  # fila de FPS
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN))
+    step(4)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+    step(2)
+    assert game.settings["fps"] in FPS_OPTIONS
+    assert game.target_fps == game.settings["fps"]
+
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m))
+    step(2)
+    assert game.sound.muted
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m))
+    step(2)
+    assert not game.sound.muted
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+    step(2)
+    assert game.state == TITLE
+
+    # Pausa -> menú principal.
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
+    step(2)
+    assert game.state == 2, "no se entró en pausa"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_q))
+    step(2)
+    assert game.state == TITLE
+
+    # Scrubber de depuración: saltos de un beat y de 5 s, y reanudación.
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F3))
+    step(2)
+    assert game.debug
+    beat_len = 60.0 / game.analysis.bpm
+    before = game.conductor.state.time
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN,
+                                         key=pygame.K_RIGHTBRACKET, mod=0))
+    step(2)
+    assert game.conductor.scrubbing, "no se entró en modo scrub"
+    assert abs((game.conductor.state.time - before) - beat_len) < 0.5
+    game.draw(60)  # el overlay del scrubber también debe dibujar
+    pygame.event.post(pygame.event.Event(
+        pygame.KEYDOWN, key=pygame.K_LEFTBRACKET, mod=pygame.KMOD_SHIFT))
+    step(2)
+    assert abs(game.conductor.state.time - (before + beat_len - 5.0)) < 0.6
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_l))
+    step(2)
+    assert not game.conductor.scrubbing, "L no reanudó el reloj"
+
+    # Pantalla completa y vuelta a ventana con resolución del escritorio.
+    game.set_display_mode(True)
+    assert game.fullscreen
+    game.draw(60)
+    game.set_display_mode(False)
+    assert not game.fullscreen
+    game.draw(60)
+
+    game.settings.update(original_settings)
+    game._save_settings()
+    print("[smoke] OK: análisis, patrones, fases, victoria, derrota y opciones")
     pygame.quit()
 
 

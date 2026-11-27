@@ -31,7 +31,7 @@ from config import DEFAULT_MUSIC
 TARGET_SR = 22050   # suficiente para análisis rítmico y mitad de memoria
 FRAME_SIZE = 1024   # ~46 ms por ventana
 HOP_SIZE = 512      # ~23 ms entre ventanas
-CACHE_VERSION = "5"
+CACHE_VERSION = "7"  # subcada al añadir/equilibrar bandas espectrales
 
 
 @dataclass
@@ -46,6 +46,8 @@ class MusicAnalysis:
     intensity: np.ndarray
     frame_rate: float
     source: str = ""
+    # (n_frames, 3): energía normalizada en graves / medios / agudos.
+    bands: np.ndarray | None = None
 
     def sample(self, t: float) -> tuple[float, float]:
         """Devuelve (energía, intensidad) en el segundo *t*."""
@@ -55,6 +57,20 @@ class MusicAnalysis:
         if i < 0 or i >= len(self.energy):
             return 0.0, 0.0
         return float(self.energy[i]), float(self.intensity[i])
+
+    def sample_bands(self, t: float) -> tuple[float, float, float]:
+        """Devuelve (graves, medios, agudos) en el segundo *t*.
+
+        Los análisis guardados antes de las bandas devuelven valores neutros
+        para que el jefe siga eligiendo patrones con el tier de siempre.
+        """
+        if self.bands is None or len(self.bands) == 0:
+            return 0.5, 0.5, 0.5
+        i = int(t * self.frame_rate)
+        if i < 0 or i >= len(self.bands):
+            return 0.0, 0.0, 0.0
+        row = self.bands[i]
+        return float(row[0]), float(row[1]), float(row[2])
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +138,30 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
     windowed = windows * np.hanning(FRAME_SIZE).astype(np.float32)
     spectrum = np.abs(np.fft.rfft(windowed, n=FRAME_SIZE, axis=1))
     del windows, windowed
+
+    # Bandas espectrales: los graves marcan el "peso" (anillos, muros), los
+    # agudos la "chispa" (espirales, lluvia). Se calculan aquí, antes de
+    # descartar el espectro usado para el flujo.
+    bin_hz = sr / FRAME_SIZE
+
+    def band_energy(lo: float, hi: float) -> np.ndarray:
+        start = max(1, int(lo / bin_hz))
+        stop = min(spectrum.shape[1], int(hi / bin_hz) + 1)
+        return spectrum[:, start:stop].sum(axis=1)
+
+    smooth = max(1, int(frame_rate * 0.18))
+    raw_bands = np.stack((
+        _moving_average(_normalize(band_energy(30, 250)), smooth),
+        _moving_average(_normalize(band_energy(250, 2000)), smooth),
+        _moving_average(_normalize(band_energy(2000, 9000)), smooth),
+    ), axis=1).astype(np.float32)
+    # Cada banda se compara consigo misma: los graves tienen menos energía
+    # media que los agudos, y sin esto la etiqueta "dominante" siempre sería
+    # la misma. Media 0.5 y desviación común para las tres.
+    means = raw_bands.mean(axis=0)
+    stds = raw_bands.std(axis=0) + 1e-6
+    bands = np.clip(0.5 + (raw_bands - means) / stds * 0.16, 0.0, 1.0).astype(np.float32)
+
     delta = spectrum[1:] - spectrum[:-1]
     flux = np.concatenate((np.zeros(1, dtype=np.float32), np.sum(np.maximum(delta, 0), axis=1)))
     del spectrum, delta
@@ -189,6 +229,7 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
         intensity=intensity,
         frame_rate=frame_rate,
         source=os.path.basename(path),
+        bands=bands,
     )
 
 
@@ -206,9 +247,13 @@ def synthetic_analysis(duration: float = 157.0, bpm: float = 128.0) -> MusicAnal
     energy = _normalize(0.35 + 0.5 * swell + 0.35 * kick)
     intensity = np.clip(energy * 0.85 + 0.1, 0, 1).astype(np.float32)
     beat_times = np.arange(0, duration, beat_period, dtype=np.float32)
+    bass = np.clip(0.35 + 0.5 * kick, 0, 1)
+    mid = np.clip(0.35 + 0.35 * swell, 0, 1)
+    high = np.clip(0.30 + 0.4 * (1 - swell) + 0.2 * kick, 0, 1)
+    bands = np.stack((bass, mid, high), axis=1).astype(np.float32)
     print(f"[audio] Usando pista sintética ({bpm:.0f} BPM)")
     return MusicAnalysis(duration, bpm, beat_times, beat_times, energy,
-                         intensity, frame_rate, "sintética")
+                         intensity, frame_rate, "sintética", bands)
 
 
 def _cache_path(path: str) -> str:
@@ -242,6 +287,7 @@ def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
                         intensity=data["intensity"],
                         frame_rate=float(data["frame_rate"]),
                         source=str(data["source"]),
+                        bands=data["bands"] if "bands" in data else None,
                     )
                     print(f"[audio] Análisis leído de caché: {result.bpm:.1f} BPM")
                     return result
@@ -249,6 +295,10 @@ def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
             print(f"[audio] Caché descartada: {exc}")
 
     result = analyze(path)
+    if result.source == "sintética":
+        # Nunca guardamos el fallback: un fallo temporal de decoding no debe
+        # dejar la canción real "analizada" como pista sintética.
+        return result
     try:
         np.savez_compressed(
             cache,
@@ -259,6 +309,7 @@ def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
             onset_times=result.onset_times,
             energy=result.energy,
             intensity=result.intensity,
+            bands=np.zeros((0, 3), dtype=np.float32) if result.bands is None else result.bands,
             frame_rate=np.array(result.frame_rate),
             source=np.array(result.source),
         )

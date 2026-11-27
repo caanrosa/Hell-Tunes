@@ -18,11 +18,33 @@ CONTROLES
     SHIFT ................... concentrar: va más despacio y muestra el hitbox
     X o CTRL IZQUIERDO ...... bomba: limpia balas y daña al jefe
     P o ESC ................. pausa
-    M ....................... silenciar
-    F ....................... pantalla completa
-    F3 ...................... información de depuración
+    M ....................... silenciar / reactivar
+    F ....................... pantalla completa / ventana
+    O ....................... opciones (volúmen, FPS y pantalla)
+    Q ....................... volver al menú desde la pausa
+    ESC ..................... salir del juego desde el menú
+    F3 ...................... depuración + scrubber
     IZQUIERDA/DERECHA ....... elegir dificultad en el menú
     R o ENTER ............... reiniciar al terminar
+
+    Con F3 activo (durante la partida):
+    [ / ] ................... saltar 1 beat hacia atrás / adelante
+    SHIFT + [ / ] ........... saltar 5 segundos
+    L ....................... reanudar la reproducción desde ese punto
+
+OPCIONES
+--------
+Dentro de O (disponible en el menú, en pausa y en plena partida):
+
+    MÚSICA .................. volumen 0..100 % en pasos del 5 %
+    EFECTOS ................. volumen de sonidos del jefe/jugador
+    FPS ..................... 30, 60, 120 o 144
+    PANTALLA ................ completa a resolución nativa o ventana 4:3
+
+↑/↓ elige la fila, ←/→ ajusta y ENTER/ESC vuelve. Los ajustes se guardan en
+assets/.helltunes_settings.json y se conservan entre partidas. En pantalla
+completa el juego dibuja siempre en 1200x900 y se escala con barras negras
+para no deformar la imagen.
 
 CÓMO FUNCIONA LA SINCRONIZACIÓN
 -------------------------------
@@ -36,7 +58,17 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    con reloj de respaldo) y entrega en cada frame: beat, downbeat, energía,
    intensidad 0..1, sección de la canción y un "tier" de 0 a 3.
 
-3. patterns.py elige los ataques según ese tier. En las partes tranquilas
+   Además se calculan tres bandas espectrales (graves 30-250 Hz, medios
+   250-2000 Hz y agudos 2000-9000 Hz), equilibradas entre sí, que llegan al
+   estado musical como bass/mid/high. La caché se versiona: al cambiar el
+   análisis se descarta automáticamente la anterior.
+
+3. patterns.py elige los ataques según ese tier y ese "color" musical: los
+   graves favorecen anillos, barreras y cruces; los agudos favorecen
+   espirales, abanicos, olas y lluvia. Un historial de los últimos patrones
+   evita repetir el anterior (y penaliza los dos anteriores), y cada patrón
+   tiene una variante espejo/giro para que no se vea dos veces igual.
+   En las partes tranquilas
    hay un patrón por compás (anillos lentos, abanicos, olas); al crecer la
    intensidad aparecen espirales, flores y cruces; en el clímax entran
    barreras con hueco, lluvia acelerada, cometas que persiguen y anillos
@@ -64,8 +96,8 @@ ESTRUCTURA
 ----------
     Main.py            bucle, estados, colisiones y dibujo
     config.py          constantes y presets de dificultad
-    audio_analysis.py  extracción de BPM/beats/energía (con caché)
-    conductor.py       estado musical por frame
+    audio_analysis.py  extracción de BPM/beats/energía/bandas (con caché)
+    conductor.py       estado musical por frame + scrubber de depuración
     patterns.py        patrones de ataque
     Enemy.py           jefe, fases y disparos
     Player.py          nave, graze, vidas y bomba
@@ -81,8 +113,11 @@ PRUEBAS
 
 Simula 30 segundos de partida con un reloj musical controlado, verifica que
 aparezcan patrones, que el jefe reciba daño, los cambios de fase, la
-victoria, el game over y que no haya excepciones. Usa controladores dummy de
-SDL, así que funciona sin pantalla ni tarjeta de sonido.
+victoria, el game over, las bandas espectrales, la variedad/anti-repetición
+de patrones, las opciones (volumen, FPS, mute, menú, pantalla) y el
+scrubber con su overlay. Al terminar restaura tus ajustes originales. Usa
+controladores dummy de SDL, así que funciona sin pantalla ni tarjeta de
+sonido.
 
 IDEAS FUTURAS
 -------------

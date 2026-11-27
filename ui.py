@@ -64,14 +64,61 @@ def draw_title(screen: pygame.Surface, difficulty: str, best: int, t: float) -> 
          28, tuple(int(c * (0.7 + 0.3 * pulse)) for c in GREEN), "center", True)
     text(screen, "Flechas / WASD: mover     Z / ESPACIO: disparar     SHIFT: concentrar     X: bomba",
          w // 2, h - 92, 19, WHITE, "center")
-    text(screen, "P para pausar     M para silenciar     F3 para depurar",
+    text(screen, "O: opciones     P: pausa     M: silenciar     F: pantalla     F3: depurar     ESC: salir",
          w // 2, h - 60, 17, (150, 150, 185), "center")
     if best:
         text(screen, f"MEJOR PUNTUACIÓN  {best:,}", w // 2, h - 28, 17, ORANGE, "center")
 
 
 def draw_pause(screen: pygame.Surface) -> None:
-    panel(screen, "PAUSA", ["Pulsa P o ESC para continuar", "R para reiniciar la partida"], CYAN)
+    panel(screen, "PAUSA", [
+        "P o ESC .......... continuar",
+        "R ................ reiniciar la partida",
+        "O ................ opciones (volumen, FPS, pantalla)",
+        "Q ................ volver al menú principal",
+        "M / F ............ silenciar / pantalla completa",
+        "F3 + [ ] ......... recorrer la canción (debug)",
+    ], CYAN)
+
+
+def draw_options(screen: pygame.Surface, settings: dict, index: int, muted: bool) -> None:
+    """Menú de ajustes con barras para los volúmenes."""
+    w, h = screen.get_size()
+    overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+    overlay.fill((4, 3, 14, 215))
+    screen.blit(overlay, (0, 0))
+
+    box_w, box_h = min(700, w - 80), min(540, h - 80)
+    box = pygame.Rect((w - box_w) // 2, (h - box_h) // 2, box_w, box_h)
+    pygame.draw.rect(screen, (16, 12, 34), box, border_radius=14)
+    pygame.draw.rect(screen, YELLOW, box, 2, border_radius=14)
+    text(screen, "OPCIONES", w // 2, box.top + 32, 42, YELLOW, "center", True)
+
+    rows = [
+        ("MÚSICA", f"{int(settings['music_volume'] * 100):3d}%" if not muted else "SILENCIADO",
+         settings["music_volume"]),
+        ("EFECTOS", f"{int(settings['sfx_volume'] * 100):3d}%", settings["sfx_volume"]),
+        ("FPS", f"{settings['fps']} FPS", None),
+        ("PANTALLA", "COMPLETA" if settings["fullscreen"] else "VENTANA", None),
+    ]
+    for i, (label, value, ratio) in enumerate(rows):
+        y = box.top + 118 + i * 76
+        color = YELLOW if i == index else WHITE
+        if i == index:
+            pygame.draw.rect(screen, (50, 42, 24), (box.left + 40, y - 12, box_w - 80, 58), border_radius=8)
+        text(screen, label, box.left + 62, y, 26, color, bold=True)
+        text(screen, value, box.right - 62, y, 26, color, "topright", True)
+        if ratio is not None:
+            bar_x, bar_y, bar_w = box.left + 62, y + 36, box_w - 124
+            pygame.draw.rect(screen, (45, 45, 65), (bar_x, bar_y, bar_w, 10))
+            pygame.draw.rect(screen, CYAN if i == 0 else MAGENTA,
+                             (bar_x, bar_y, int(bar_w * ratio), 10))
+        else:
+            text(screen, "‹        ›", box.right - 62, y + 32, 18,
+                 color, "topright")
+
+    text(screen, "↑ ↓ elegir     ← → ajustar     ENTER / ESC volver",
+         w // 2, box.bottom - 40, 18, (180, 185, 220), "center")
 
 
 def draw_game_over(screen: pygame.Surface, score: int, graze: int, best: int) -> None:
@@ -159,3 +206,35 @@ def draw_hud(screen: pygame.Surface, *, score: int, combo: float, lives: int,
         text(screen, f"FPS {fps}   balas {len(boss.bullets)}   tier {music.tier}   "
              f"beat {music.beat_index}   energía {music.energy:.2f}",
              22, 128, 16, YELLOW)
+
+
+def _clock(seconds: float) -> str:
+    value = max(0, int(seconds))
+    return f"{value // 60:02d}:{value % 60:02d}"
+
+
+def draw_scrubber(screen: pygame.Surface, music, scrubbing: bool) -> None:
+    """Línea de tiempo de depuración con posición, beat y bandas."""
+    w, h = screen.get_size()
+    x, y, bar_w = 40, h - 112, w - 80
+    box = pygame.Rect(x - 12, y - 36, bar_w + 24, 86)
+    accent = YELLOW if scrubbing else CYAN
+    pygame.draw.rect(screen, (10, 8, 26), box, border_radius=8)
+    pygame.draw.rect(screen, accent, box, 1, border_radius=8)
+
+    progress = (music.time % music.duration) / max(music.duration, 1.0)
+    pygame.draw.rect(screen, (50, 50, 74), (x, y, bar_w, 10))
+    pygame.draw.rect(screen, accent, (x, y, int(bar_w * progress), 10))
+    for i in range(1, 16):
+        px = x + bar_w * i / 16
+        pygame.draw.line(screen, (120, 120, 155), (px, y - 3), (px, y + 13), 1)
+    marker = x + bar_w * progress
+    pygame.draw.line(screen, WHITE, (marker, y - 6), (marker, y + 16), 2)
+
+    text(screen, f"{_clock(music.time % music.duration)} / {_clock(music.duration)}"
+         f"   beat {music.beat_index}   compás {music.bar}   tier {music.tier}"
+         f"   G {music.bass:.2f}  M {music.mid:.2f}  A {music.high:.2f}",
+         x, y - 28, 16, WHITE)
+    hint = ("[ ] ±1 beat     SHIFT+[ ] ±5 s     L reanudar" if scrubbing
+            else "Modo depuración: [ ] recorre la canción beat a beat")
+    text(screen, hint, x, y + 20, 15, accent if scrubbing else (170, 175, 210))

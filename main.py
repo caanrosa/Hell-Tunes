@@ -8,26 +8,26 @@ musical en ``conductor.py``.
 
 from __future__ import annotations
 
+import json
 import os
 import random
-import sys
 
 import pygame
 
 from audio_analysis import get_analysis
 from conductor import Conductor
-from config import (ASSETS_DIR, BG, DEFAULT_MUSIC, DIFFICULTIES, DIFFICULTY_ORDER,
-                    FPS, GRID, HEIGHT, MAGENTA, MAX_DT, PLAYER_HITBOX,
-                    BOMB_DAMAGE, WIDTH, WHITE)
+from config import (BG, BEST_PATH, DEFAULT_MUSIC, DEFAULT_SETTINGS, DIFFICULTIES,
+                    DIFFICULTY_ORDER, FPS_OPTIONS, GRID, HEIGHT, MAGENTA,
+                    MAX_DT, PLAYER_HITBOX, BOMB_DAMAGE, SETTINGS_PATH,
+                    WIDTH, WHITE)
 from Enemy import Enemy
 from Particles import ParticleSystem
 from Player import Player
 from SoundManager import SoundManager
-from ui import (draw_game_over, draw_hud, draw_pause, draw_title,
-                draw_victory, text)
+from ui import (draw_game_over, draw_hud, draw_options, draw_pause,
+                draw_scrubber, draw_title, draw_victory, text)
 
-TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY = range(5)
-BEST_PATH = os.path.join(ASSETS_DIR, ".helltunes_best.txt")
+TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS = range(6)
 
 
 class Game:
@@ -35,18 +35,28 @@ class Game:
         pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=512)
         pygame.init()
         pygame.display.set_caption("Hell Tunes — rhythm bullet hell")
+        self.settings = self._load_settings()
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
+        self.frame = pygame.Surface((WIDTH, HEIGHT))   # resolución lógica 1200x900
         self.world = pygame.Surface((WIDTH, HEIGHT))
         self.clock = pygame.time.Clock()
         self.running = True
+        self.target_fps = self.settings["fps"]
+        self.fullscreen = False
+        self.options_index = 0
+        self.options_return = TITLE
+        self.set_display_mode(self.settings["fullscreen"])
 
         # Pantalla de carga: analizar la canción puede tardar un segundo.
         self.screen.fill(BG)
-        text(self.screen, "Analizando la música…", WIDTH // 2, HEIGHT // 2,
+        text(self.screen, "Analizando la música…",
+             self.screen.get_width() // 2, self.screen.get_height() // 2,
              28, WHITE, "center")
         pygame.display.flip()
 
         self.sound = SoundManager(DEFAULT_MUSIC)
+        self.sound.set_music_volume(self.settings["music_volume"])
+        self.sound.set_sfx_volume(self.settings["sfx_volume"])
         self.analysis = get_analysis(DEFAULT_MUSIC)
         self.conductor = Conductor(self.analysis)
         self.particles = ParticleSystem()
@@ -55,7 +65,6 @@ class Game:
         self.difficulty_index = 1
         self.best = self._load_best()
         self.debug = False
-        self.muted = False
         self.elapsed = 0.0
         self.shake = 0.0
         self.flash = 0.0
@@ -73,7 +82,8 @@ class Game:
         self.enemy: Enemy | None = None
         self.new_run(start_state=TITLE)
         self.sound.play_music(DEFAULT_MUSIC)
-        print("[juego] controles: flechas/WASD, Z o ESPACIO, SHIFT, X, P, M, F3")
+        print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F3")
+        print("[juego] debug (F3): [ ] ±1 beat, SHIFT+[ ] ±5 s, L reanudar")
 
     # ------------------------------------------------------------------
     # Persistencia y partida
@@ -93,6 +103,112 @@ class Game:
                 fh.write(str(score))
         except OSError:
             pass
+
+    # ------------------------------------------------------------------
+    # Ajustes (volumen, FPS y pantalla)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _load_settings() -> dict:
+        settings = dict(DEFAULT_SETTINGS)
+        try:
+            with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                settings.update({k: v for k, v in loaded.items() if k in DEFAULT_SETTINGS})
+        except (OSError, ValueError, TypeError):
+            pass
+        settings["music_volume"] = min(1.0, max(0.0, float(settings["music_volume"])))
+        settings["sfx_volume"] = min(1.0, max(0.0, float(settings["sfx_volume"])))
+        settings["fps"] = min(FPS_OPTIONS, key=lambda f: abs(f - int(settings["fps"])))
+        settings["fullscreen"] = bool(settings["fullscreen"])
+        return settings
+
+    def _save_settings(self) -> None:
+        try:
+            with open(SETTINGS_PATH, "w", encoding="utf-8") as fh:
+                json.dump(self.settings, fh, indent=2)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _desktop_size() -> tuple[int, int]:
+        try:
+            sizes = pygame.display.get_desktop_sizes()
+            if sizes:
+                return tuple(sizes[0])
+        except Exception:
+            pass
+        modes = pygame.display.list_modes()
+        if isinstance(modes, list) and modes:
+            return tuple(max(modes))
+        return WIDTH, HEIGHT
+
+    def set_display_mode(self, fullscreen: bool) -> None:
+        """Pantalla completa a la resolución nativa, o ventana 4:3."""
+        try:
+            dw, dh = self._desktop_size()
+            if fullscreen:
+                size, flags = (dw, dh), pygame.FULLSCREEN
+            else:
+                scale = min(1.0, (dw - 80) / WIDTH, (dh - 120) / HEIGHT)
+                size = (max(640, int(WIDTH * scale)), max(480, int(HEIGHT * scale)))
+                flags = 0
+            self.screen = pygame.display.set_mode(size, flags)
+            self.fullscreen = fullscreen
+            self.settings["fullscreen"] = fullscreen
+            self._save_settings()
+        except Exception as exc:
+            print(f"[pantalla] No se pudo cambiar el modo: {exc}")
+
+    def open_options(self, return_state: int) -> None:
+        self.options_return = return_state
+        self.options_index = 0
+        self.state = OPTIONS
+
+    def close_options(self) -> None:
+        self.state = self.options_return
+
+    def adjust_option(self, direction: int) -> None:
+        key = ("music_volume", "sfx_volume", "fps", "fullscreen")[self.options_index]
+        if key in ("music_volume", "sfx_volume"):
+            current = self.settings[key]
+            value = round(min(1.0, max(0.0, current + direction * 0.05)), 2)
+            self.settings[key] = value
+            if key == "music_volume":
+                self.sound.set_music_volume(value)
+            else:
+                self.sound.set_sfx_volume(value)
+        elif key == "fps":
+            index = FPS_OPTIONS.index(self.settings["fps"])
+            self.settings["fps"] = FPS_OPTIONS[(index + direction) % len(FPS_OPTIONS)]
+            self.target_fps = self.settings["fps"]
+        else:
+            self.set_display_mode(not self.settings["fullscreen"])
+        self._save_settings()
+
+    def return_to_menu(self) -> None:
+        self.sound.pause_music(False)
+        self.new_run(start_state=TITLE)
+        self.sound.play_music(DEFAULT_MUSIC)
+
+    # ------------------------------------------------------------------
+    # Scrubber de depuración (F3)
+    # ------------------------------------------------------------------
+    def scrub(self, delta: float) -> None:
+        """Salta en la canción y limpia las balas para ver solo el nuevo patrón."""
+        if self.state == PAUSED:
+            self.state = PLAYING
+        self.conductor.scrub(delta)
+        # Detenemos la pista mientras se recorre: pause()/set_pos() pueden
+        # bloquearse con algunos backends de audio (y en pruebas headless).
+        self.sound.stop_music()
+        self.enemy.clear_bullets()
+        self.enemy._last_beat = -1
+
+    def resume_scrub(self) -> None:
+        """Vuelve a sincronizar el reloj musical con la reproducción."""
+        position = self.conductor.resume()
+        self.sound.play_music(DEFAULT_MUSIC, start=position)
 
     @property
     def difficulty_name(self) -> str:
@@ -151,36 +267,77 @@ class Game:
                 continue
             key = event.key
 
+            # Teclas globales.
             if key == pygame.K_F3:
                 self.debug = not self.debug
             if key == pygame.K_m:
-                self.muted = not self.muted
-                self.sound.set_music_volume(0.0 if self.muted else 0.22)
-            if key == pygame.K_f:
-                pygame.display.toggle_fullscreen()
+                self.sound.toggle_mute()
+            if key == pygame.K_f and self.state != OPTIONS:
+                self.set_display_mode(not self.fullscreen)
 
-            if self.state == TITLE:
+            # Scrubber: solo con F3 activo y durante la partida.
+            if self.debug and self.state in (PLAYING, PAUSED):
+                if key in (pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+                    step = (5.0 if event.mod & pygame.KMOD_SHIFT
+                            else 60.0 / max(self.analysis.bpm, 1.0))
+                    if key == pygame.K_LEFTBRACKET:
+                        step = -step
+                    self.scrub(step)
+                    continue
+                if key == pygame.K_l and self.conductor.scrubbing:
+                    self.resume_scrub()
+                    continue
+
+            if self.state == OPTIONS:
+                if key == pygame.K_UP:
+                    self.options_index = (self.options_index - 1) % 4
+                elif key == pygame.K_DOWN:
+                    self.options_index = (self.options_index + 1) % 4
+                elif key == pygame.K_LEFT:
+                    self.adjust_option(-1)
+                elif key == pygame.K_RIGHT:
+                    self.adjust_option(1)
+                elif key in (pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_SPACE):
+                    self.close_options()
+
+            elif self.state == TITLE:
                 if key == pygame.K_LEFT:
                     self.difficulty_index = (self.difficulty_index - 1) % len(DIFFICULTY_ORDER)
                 elif key == pygame.K_RIGHT:
                     self.difficulty_index = (self.difficulty_index + 1) % len(DIFFICULTY_ORDER)
                 elif key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_z):
                     self.new_run()
+                elif key == pygame.K_o:
+                    self.open_options(TITLE)
+                elif key == pygame.K_ESCAPE:
+                    self.running = False  # salir del juego desde el menú
+
             elif self.state == PLAYING:
                 if key in (pygame.K_p, pygame.K_ESCAPE):
                     self.state = PAUSED
                     self.sound.pause_music(True)
+                elif key == pygame.K_o:
+                    # Las opciones también se pueden abrir en plena partida.
+                    self.state = PAUSED
+                    self.sound.pause_music(True)
+                    self.open_options(PAUSED)
+
             elif self.state == PAUSED:
                 if key in (pygame.K_p, pygame.K_ESCAPE):
                     self.state = PLAYING
                     self.sound.pause_music(False)
                 elif key == pygame.K_r:
                     self.new_run()
+                elif key == pygame.K_o:
+                    self.open_options(PAUSED)
+                elif key == pygame.K_q:
+                    self.return_to_menu()
+
             elif self.state in (GAME_OVER, VICTORY):
                 if key in (pygame.K_r, pygame.K_RETURN, pygame.K_SPACE):
                     self.new_run()
                 elif key == pygame.K_ESCAPE:
-                    self.state = TITLE
+                    self.return_to_menu()
 
     # ------------------------------------------------------------------
     # Actualización
@@ -339,35 +496,50 @@ class Game:
         if self.shake > 0:
             dx = random.uniform(-self.shake, self.shake)
             dy = random.uniform(-self.shake, self.shake)
-        self.screen.blit(self.world, (dx, dy))
+        self.frame.blit(self.world, (dx, dy))
 
         if self.flash > 0:
             alpha = int(min(150, self.flash * 150))
             veil = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             veil.fill((255, 255, 255, alpha))
-            self.screen.blit(veil, (0, 0))
+            self.frame.blit(veil, (0, 0))
 
         if self.state == TITLE:
-            draw_title(self.screen, self.difficulty_name, self.best, self.elapsed)
+            draw_title(self.frame, self.difficulty_name, self.best, self.elapsed)
+        elif self.state == OPTIONS:
+            draw_options(self.frame, self.settings, self.options_index, self.sound.muted)
         else:
-            draw_hud(self.screen, score=self.score, combo=self.combo,
+            draw_hud(self.frame, score=self.score, combo=self.combo,
                      lives=self.player.lives, max_lives=self.player.max_lives,
                      graze=self.player.graze,
                      bomb_ready=self.player.bomb_cooldown <= 0,
                      boss=self.enemy, music=music, difficulty=self.difficulty_name,
                      debug=self.debug, fps=fps)
             if self.state == PAUSED:
-                draw_pause(self.screen)
+                draw_pause(self.frame)
             elif self.state == GAME_OVER:
-                draw_game_over(self.screen, self.score, self.player.graze, self.best)
+                draw_game_over(self.frame, self.score, self.player.graze, self.best)
             elif self.state == VICTORY:
-                draw_victory(self.screen, self.score, self.player.graze, self.best)
+                draw_victory(self.frame, self.score, self.player.graze, self.best)
+            if self.debug:
+                draw_scrubber(self.frame, music, self.conductor.scrubbing)
 
+        # Escalado con barras negras: el juego siempre es 1200x900 por dentro,
+        # pero se adapta a cualquier resolución sin deformarse.
+        sw, sh = self.screen.get_size()
+        if (sw, sh) != (WIDTH, HEIGHT):
+            scale = min(sw / WIDTH, sh / HEIGHT)
+            size = (int(WIDTH * scale), int(HEIGHT * scale))
+            scaled = pygame.transform.smoothscale(self.frame, size)
+            self.screen.fill((0, 0, 0))
+            self.screen.blit(scaled, ((sw - size[0]) // 2, (sh - size[1]) // 2))
+        else:
+            self.screen.blit(self.frame, (0, 0))
         pygame.display.flip()
 
     def run(self) -> None:
         while self.running:
-            dt = min(self.clock.tick(FPS) / 1000.0, MAX_DT)
+            dt = min(self.clock.tick(self.target_fps) / 1000.0, MAX_DT)
             self.handle_events()
             self.update(dt)
             self.draw(int(self.clock.get_fps()))
