@@ -59,6 +59,9 @@ def draw_title(screen: pygame.Surface, difficulty: str, best: int, t: float) -> 
     text(screen, f"{arrow}   {difficulty}   ›", w // 2, h // 2 + 6,
          38, YELLOW, "center", True)
     text(screen, "← → cambia la dificultad", w // 2, h // 2 + 56, 18, (160, 160, 190), "center")
+    if difficulty == "FÁCIL":
+        text(screen, "C: disparo teledirigido ON/OFF (solo en FÁCIL)",
+             w // 2, h // 2 + 88, 17, GREEN, "center")
 
     text(screen, "ENTRAR / ESPACIO  —  empezar", w // 2, h // 2 + 126,
          28, tuple(int(c * (0.7 + 0.3 * pulse)) for c in GREEN), "center", True)
@@ -77,7 +80,7 @@ def draw_pause(screen: pygame.Surface) -> None:
         "O ................ opciones (volumen, FPS, pantalla)",
         "Q ................ volver al menú principal",
         "M / F ............ silenciar / pantalla completa",
-        "F3 + [ ] ......... recorrer la canción (debug)",
+        "F3 + 1/2/3/4 ..... recorrer la canción (debug)",
     ], CYAN)
 
 
@@ -144,7 +147,8 @@ def draw_victory(screen: pygame.Surface, score: int, graze: int, best: int) -> N
 
 def draw_hud(screen: pygame.Surface, *, score: int, combo: float, lives: int,
              max_lives: int, graze: int, bomb_ready: bool, boss, music,
-             difficulty: str, debug: bool = False, fps: int = 0) -> None:
+             difficulty: str, debug: bool = False, fps: int = 0,
+             homing: bool | None = None) -> None:
     w, h = screen.get_size()
 
     # Esquina superior izquierda.
@@ -153,6 +157,9 @@ def draw_hud(screen: pygame.Surface, *, score: int, combo: float, lives: int,
     text(screen, f"ROCES  {graze}", 22, 78, 18, CYAN)
     if combo > 1.0:
         text(screen, f"x{combo:.1f} COMBO", 22, 106, 20, YELLOW, "topleft", True)
+    if homing is not None:
+        text(screen, f"TELEDIRIGIDO {'ON' if homing else 'OFF'}  (C)",
+             22, 132, 16, GREEN if homing else (150, 155, 190))
 
     # Vidas y bomba.
     for i in range(max_lives):
@@ -235,6 +242,6 @@ def draw_scrubber(screen: pygame.Surface, music, scrubbing: bool) -> None:
          f"   beat {music.beat_index}   compás {music.bar}   tier {music.tier}"
          f"   G {music.bass:.2f}  M {music.mid:.2f}  A {music.high:.2f}",
          x, y - 28, 16, WHITE)
-    hint = ("[ ] ±1 beat     SHIFT+[ ] ±5 s     L reanudar" if scrubbing
-            else "Modo depuración: [ ] recorre la canción beat a beat")
+    hint = ("1/2 ±1 beat     3/4 ±5 s     L reanudar" if scrubbing
+            else "Modo depuración: 1/2 recorren la canción beat a beat")
     text(screen, hint, x, y + 20, 15, accent if scrubbing else (170, 175, 210))

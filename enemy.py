@@ -73,8 +73,10 @@ class Enemy:
         except Exception as exc:
             print(f"[jefe] No se pudo cargar Boss.png ({exc}); usando sprite procedural.")
             self.image = _fallback_boss_surface(self.rect.width, self.rect.height)
+        # Blanqueamos solo el RGB: BLEND_RGB_MAX deja el alpha intacto, así
+        # que el parpadeo recubre el sprite y no dibuja un rectángulo opaco.
         self.flash_image = self.image.copy()
-        self.flash_image.fill((255, 255, 255, 105), special_flags=pygame.BLEND_RGBA_ADD)
+        self.flash_image.fill((255, 255, 255, 0), special_flags=pygame.BLEND_RGB_MAX)
 
     # ------------------------------------------------------------------
     # Disparo
@@ -83,12 +85,12 @@ class Enemy:
         self.sound.play("enemy_shot")
 
     def spawn(self, angle: float, speed: float, x: float | None = None,
-              y: float | None = None, **kwargs) -> Bullet | None:
+              y: float | None = None, center: bool = False, **kwargs) -> Bullet | None:
         if len(self.bullets) >= MAX_BULLETS:
             return None
         bullet = Bullet.from_angle(
             self.rect.centerx if x is None else x,
-            self.rect.bottom if y is None else y,
+            (self.rect.centery if center else self.rect.bottom) if y is None else y,
             angle, speed, from_player=False,
             color=kwargs.pop("color", PHASE_COLORS[self.phase - 1]),
             radius=kwargs.pop("radius", 5),
@@ -182,7 +184,7 @@ class Enemy:
             return 0
         before = self.health
         self.health = max(0, self.health - amount)
-        self.hit_flash = 0.07
+        self.hit_flash = 0.10  # parpadeo breve; se apaga solo, sin rectángulo
         self._check_phase()
         if self.health <= 0:
             self.dead = True

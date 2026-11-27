@@ -24,13 +24,14 @@ CONTROLES
     Q ....................... volver al menú desde la pausa
     ESC ..................... salir del juego desde el menú
     F3 ...................... depuración + scrubber
+    C ....................... teledirigido ON/OFF (solo en FÁCIL)
     IZQUIERDA/DERECHA ....... elegir dificultad en el menú
     R o ENTER ............... reiniciar al terminar
 
-    Con F3 activo (durante la partida):
-    [ / ] ................... saltar 1 beat hacia atrás / adelante
-    SHIFT + [ / ] ........... saltar 5 segundos
-    L ....................... reanudar la reproducción desde ese punto
+    Con F3 activo (durante la partida), teclas numéricas —sin modificadores—:
+    1 / 2 ................... saltar 1 beat hacia atrás / adelante
+    3 / 4 ................... saltar 5 segundos hacia atrás / adelante
+    L o 0 ................... reanudar la reproducción desde ese punto
 
 OPCIONES
 --------
@@ -77,13 +78,21 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
 
 4. Enemy.py cambia de fase con la vida (3 fases, cada una limpia la pantalla
    y dispara un estallido) pero la *forma* del ataque la decide la música.
+   Los patrones circulares (anillos, espirales, cruces, flores) nacen en el
+   centro del sprite; los abanicos, olas y muros salen de su borde inferior.
+   Al recibir daño el sprite parpadea en blanco recortado a su silueta.
+   La vida del jefe es 1000 / 1400 / 2000 según dificultad, para que la pelea
+   dure lo suficiente aunque se juegue sin teledirigido.
 
 MECÁNICA DE JUEGO
 -----------------
 - Hitbox de 4.5 px aunque la nave sea de 30 px: rozar balas suma "graze",
   puntos y sube el nivel de disparo.
-- Tres niveles de disparo, disparo con seguimiento suave al jefe, vidas,
-  invulnerabilidad tras el golpe y bomba con enfriamiento.
+- Tres niveles de disparo, vidas e invulnerabilidad tras el golpe.
+- El disparo teledirigido es una ayuda exclusiva de FÁCIL (C lo alterna);
+  en NORMAL y DIFÍCIL hay que apuntar con la nave para derrotar al jefe.
+- La bomba despeja las balas y aturde brevemente al jugador, pero no quita
+  vida al jefe: es una herramienta de supervivencia, no de daño.
 - Puntuación con combo, bonos de fase, bonos de graze y bonus final; la
   mejor puntuación se guarda en assets/.helltunes_best.txt.
 - Colisiones circulares y movimiento en coma flotante con delta-time, con lo

@@ -77,7 +77,7 @@ class RingAttack(Attack):
         offset = self.mirror * t * 0.9 + self.boss.angle
         for i in range(n):
             self.boss.spawn(offset + TAU * i / n, 150 * self.speed,
-                            color=CYAN, radius=6)
+                            color=CYAN, radius=6, center=True)
         self.boss.shoot_sound()
 
 
@@ -133,7 +133,8 @@ class SpiralAttack(Attack):
         for i in range(arms):
             angle = self.boss.angle + i * TAU / arms + self.mirror * t * 2.2
             curve = (0.35 if self.state.tier >= 2 else 0.0) * self.mirror
-            self.boss.spawn(angle, 205 * self.speed, color=MAGENTA, radius=5, curve=curve)
+            self.boss.spawn(angle, 205 * self.speed, color=MAGENTA, radius=5,
+                            curve=curve, center=True)
         self.boss.angle += 0.32
         if int(t * 18) % 4 == 0:
             self.boss.shoot_sound()
@@ -154,9 +155,9 @@ class FlowerAttack(Attack):
         for i in range(petals):
             angle = offset + TAU * i / petals
             self.boss.spawn(angle, 175 * self.speed, color=(255, 140, 220),
-                            radius=5, curve=curve_a, life=8)
+                            radius=5, curve=curve_a, life=8, center=True)
             self.boss.spawn(angle, 215 * self.speed, color=PURPLE,
-                            radius=4, curve=curve_b, life=8)
+                            radius=4, curve=curve_b, life=8, center=True)
         self.boss.shoot_sound()
 
 
@@ -174,7 +175,7 @@ class CrossBurstAttack(Attack):
         for i in range(arms):
             angle = offset + TAU * i / arms
             self.boss.spawn(angle, 140 * self.speed, color=ORANGE, radius=5,
-                            accel=0.55, life=7)
+                            accel=0.55, life=7, center=True)
         self.boss.shoot_sound()
 
 
@@ -236,7 +237,7 @@ class HomingCometAttack(Attack):
         n = self.count(12)
         for i in range(n):
             self.boss.spawn(TAU * i / n + self.mirror * t, 195 * self.speed,
-                            color=RED, radius=5)
+                            color=RED, radius=5, center=True)
         self.boss.shoot_sound()
 
 
@@ -253,9 +254,10 @@ class DoubleRingAttack(Attack):
         for i in range(n):
             a = TAU * i / n + self.mirror * t * 0.8
             self.boss.spawn(a, 185 * self.speed, color=CYAN, radius=5,
-                            wave_amp=18, wave_freq=3.0)
+                            wave_amp=18, wave_freq=3.0, center=True)
             self.boss.spawn(-a + self.mirror * t, 155 * self.speed,
-                            color=MAGENTA, radius=5, curve=0.6 * self.mirror)
+                            color=MAGENTA, radius=5, curve=0.6 * self.mirror,
+                            center=True)
         self.boss.shoot_sound()
 
 

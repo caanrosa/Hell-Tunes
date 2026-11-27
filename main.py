@@ -83,7 +83,7 @@ class Game:
         self.new_run(start_state=TITLE)
         self.sound.play_music(DEFAULT_MUSIC)
         print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F3")
-        print("[juego] debug (F3): [ ] ±1 beat, SHIFT+[ ] ±5 s, L reanudar")
+        print("[juego] debug (F3): 1/2 ±1 beat, 3/4 ±5 s, L reanudar")
 
     # ------------------------------------------------------------------
     # Persistencia y partida
@@ -221,7 +221,8 @@ class Game:
         self.player = Player(WIDTH // 2, HEIGHT - 100, 30, cfg["player_speed"],
                              WIDTH, HEIGHT, self.sound, lives=cfg["lives"],
                              graze_radius=cfg["graze_radius"],
-                             particles=self.particles)
+                             particles=self.particles,
+                             homing=(self.difficulty_name == "FÁCIL"))
         self.enemy = Enemy(WIDTH // 2 - 55, 50, *self._boss_size(), cfg["boss_hp"],
                            self.sound, self.player, conductor=self.conductor,
                            particles=self.particles, screen_width=WIDTH,
@@ -275,18 +276,28 @@ class Game:
             if key == pygame.K_f and self.state != OPTIONS:
                 self.set_display_mode(not self.fullscreen)
 
-            # Scrubber: solo con F3 activo y durante la partida.
+            # Scrubber: teclas numéricas (no dependen del layout del teclado).
+            # 1/2 = ±1 beat, 3/4 = ±5 s. Los corchetes siguen como alias.
             if self.debug and self.state in (PLAYING, PAUSED):
-                if key in (pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
-                    step = (5.0 if event.mod & pygame.KMOD_SHIFT
-                            else 60.0 / max(self.analysis.bpm, 1.0))
-                    if key == pygame.K_LEFTBRACKET:
-                        step = -step
-                    self.scrub(step)
+                if key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4,
+                           pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+                    if key in (pygame.K_1, pygame.K_2,
+                               pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+                        step = 60.0 / max(self.analysis.bpm, 1.0)
+                    else:
+                        step = 5.0
+                    backwards = key in (pygame.K_1, pygame.K_3, pygame.K_LEFTBRACKET)
+                    self.scrub(-step if backwards else step)
                     continue
-                if key == pygame.K_l and self.conductor.scrubbing:
+                if key in (pygame.K_l, pygame.K_0) and self.conductor.scrubbing:
                     self.resume_scrub()
                     continue
+
+            # Teledirigido: solo en FÁCIL y con C.
+            if (key == pygame.K_c and self.difficulty_name == "FÁCIL"
+                    and self.state in (PLAYING, PAUSED) and self.player is not None):
+                self.player.homing = not self.player.homing
+                continue
 
             if self.state == OPTIONS:
                 if key == pygame.K_UP:
@@ -455,7 +466,7 @@ class Game:
 
     def use_bomb(self) -> None:
         cleared = self.enemy.clear_bullets()
-        dealt = self.enemy.take_damage(BOMB_DAMAGE)
+        dealt = self.enemy.take_damage(BOMB_DAMAGE) if BOMB_DAMAGE > 0 else 0
         self.score += cleared * 8 + int(dealt * 12)
         self.player.invuln = max(self.player.invuln, 1.4)
         self.particles.ring(self.player.centerx, self.player.centery, WHITE, 52, 480)
@@ -514,7 +525,8 @@ class Game:
                      graze=self.player.graze,
                      bomb_ready=self.player.bomb_cooldown <= 0,
                      boss=self.enemy, music=music, difficulty=self.difficulty_name,
-                     debug=self.debug, fps=fps)
+                     debug=self.debug, fps=fps,
+                     homing=(self.player.homing if self.difficulty_name == "FÁCIL" else None))
             if self.state == PAUSED:
                 draw_pause(self.frame)
             elif self.state == GAME_OVER:

@@ -15,8 +15,9 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame  # noqa: E402
+import pygame.surfarray as surfarray  # noqa: E402
 
-from config import FPS_OPTIONS  # noqa: E402
+from config import BOMB_DAMAGE, FPS_OPTIONS  # noqa: E402
 from Main import GAME_OVER, OPTIONS, PLAYING, TITLE, VICTORY, Game  # noqa: E402
 
 DT = 1 / 60
@@ -41,7 +42,9 @@ def main() -> None:
             if draw_every and frame % draw_every == 0:
                 game.draw(60)
 
-    # Menú -> partida.
+    # Menú -> partida. FÁCIL tiene teledirigido, así que el piloto automático
+    # puede hacer daño suficiente para comprobar el resto del flujo.
+    game.difficulty_index = 0
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(10, 10)
     assert game.state == PLAYING, f"estado inesperado: {game.state}"
@@ -84,6 +87,33 @@ def main() -> None:
     repeats = [(i, a) for i, (a, b) in enumerate(zip(history, history[1:])) if a == b]
     assert not repeats, f"patrón repetido seguido en {repeats}: {history}"
 
+    # El parpadeo del jefe debe recortarse a su sprite (mismo alpha), no un rectángulo.
+    assert (surfarray.array_alpha(game.enemy.flash_image)
+            == surfarray.array_alpha(game.enemy.image)).all(), "flash con rectángulo opaco"
+
+    # Los ataques circulares salen del centro del sprite.
+    from patterns import RingAttack
+
+    game.enemy.bullets.clear()
+    RingAttack(game.enemy, game.conductor.state).fire(0.0)
+    assert game.enemy.bullets, "el anillo no disparó"
+    assert all(abs(b.y - game.enemy.rect.centery) < 1 for b in game.enemy.bullets)
+
+    # La bomba limpia balas pero no toca la vida del jefe.
+    assert BOMB_DAMAGE == 0
+    hp_before = game.enemy.health
+    game.use_bomb()
+    assert game.enemy.health == hp_before, "la bomba sigue haciendo daño al jefe"
+
+    # Teledirigido en FÁCIL: la tecla C lo activa y desactiva.
+    assert game.player.homing
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
+    step(2)
+    assert not game.player.homing
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
+    step(2)
+    assert game.player.homing
+
     # Fase 2 y victoria (se aísla al jugador para que no muera por balas
     # residuales mientras comprobamos las transiciones del jefe).
     game.player.invuln = 30.0
@@ -91,6 +121,7 @@ def main() -> None:
     game.enemy.take_damage(int(game.enemy.max_health * 0.1))
     step(10, 5)
     assert game.enemy.phase == 2, f"fase inesperada: {game.enemy.phase}"
+    game.enemy.transition = 0.0  # la bomba pudo dejar invulnerabilidad activa
     game.enemy.take_damage(10**6)
     step(180, 30)
     assert game.state == VICTORY, f"no se llegó a victoria: {game.state}"
@@ -153,14 +184,12 @@ def main() -> None:
     assert game.debug
     beat_len = 60.0 / game.analysis.bpm
     before = game.conductor.state.time
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN,
-                                         key=pygame.K_RIGHTBRACKET, mod=0))
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_2, mod=0))
     step(2)
     assert game.conductor.scrubbing, "no se entró en modo scrub"
     assert abs((game.conductor.state.time - before) - beat_len) < 0.5
     game.draw(60)  # el overlay del scrubber también debe dibujar
-    pygame.event.post(pygame.event.Event(
-        pygame.KEYDOWN, key=pygame.K_LEFTBRACKET, mod=pygame.KMOD_SHIFT))
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_3, mod=0))
     step(2)
     assert abs(game.conductor.state.time - (before + beat_len - 5.0)) < 0.6
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_l))
@@ -174,6 +203,16 @@ def main() -> None:
     game.set_display_mode(False)
     assert not game.fullscreen
     game.draw(60)
+
+    # En NORMAL el teledirigido no existe ni con C.
+    game.difficulty_index = 1
+    game.new_run(start_state=TITLE)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
+    assert not game.player.homing
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
+    step(2)
+    assert not game.player.homing
 
     game.settings.update(original_settings)
     game._save_settings()

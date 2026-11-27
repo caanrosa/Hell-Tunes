@@ -19,7 +19,8 @@ from config import (CYAN, GREEN, PLAYER_HITBOX, PLAYER_INVULNERABLE,
 class Player:
     def __init__(self, x: float, y: float, size: int, speed: float,
                  screen_width: int, screen_height: int, sound_manager,
-                 lives: int = 3, graze_radius: int = 20, particles=None):
+                 lives: int = 3, graze_radius: int = 20, particles=None,
+                 homing: bool = False):
         self.rect = pygame.Rect(int(x), int(y), size, size)
         self.size = size
         self.speed = speed
@@ -38,6 +39,8 @@ class Player:
         self.focused = False
         self.power = 1
         self.graze = 0
+        # El disparo teledirigido es una ayuda exclusiva de FÁCIL (tecla C).
+        self.homing = homing
         self.bullets: list[Bullet] = []
         self._trail_timer = 0.0
 
@@ -90,9 +93,10 @@ class Player:
     def shoot(self) -> None:
         x, y = self.rect.centerx, self.rect.top
         speed = 760.0
-        # Las balas del jugador giran un poco hacia el jefe: así el reto está
-        # en esquivar la música, no en la puntería con un teclado.
-        aim = {"from_player": True, "radius": 5, "homing": 2.4, "life": 4.0}
+        # Sin teledirigido hay que apuntar con la nave. Solo FÁCIL puede
+        # activarlo (C) como ayuda para quien empieza.
+        aim = {"from_player": True, "radius": 5,
+               "homing": 2.4 if self.homing else 0.0, "life": 4.0}
         if self.power == 1:
             self.bullets.append(Bullet(x, y, 0, -speed, **aim))
         elif self.power == 2:
