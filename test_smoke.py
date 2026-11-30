@@ -17,7 +17,8 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame  # noqa: E402
 import pygame.surfarray as surfarray  # noqa: E402
 
-from config import BOMB_DAMAGE, FPS_OPTIONS  # noqa: E402
+from config import (BOMB_DAMAGE, FPS_OPTIONS,
+                    PLAYER_GRAZE_PER_POWER)  # noqa: E402
 from Main import GAME_OVER, OPTIONS, PLAYING, TITLE, VICTORY, Game  # noqa: E402
 
 DT = 1 / 60
@@ -113,6 +114,12 @@ def main() -> None:
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
     step(2)
     assert game.player.homing
+
+    # El power sube más rápido: cada 20 roces.
+    game.player.power = 1
+    game.player.graze = PLAYER_GRAZE_PER_POWER - 1
+    game.player.add_graze()
+    assert game.player.power == 2, "el power no subió al llegar a 20 roces"
 
     # Fase 2 y victoria (se aísla al jugador para que no muera por balas
     # residuales mientras comprobamos las transiciones del jefe).

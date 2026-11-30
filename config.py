@@ -76,7 +76,7 @@ DIFFICULTIES = {
     },
     "NORMAL": {
         "lives": 4,
-        "boss_hp": 1400,
+        "boss_hp": 700,
         "bullet_speed": 1.00,
         "density": 1.00,
         "graze_radius": 20,
@@ -84,7 +84,7 @@ DIFFICULTIES = {
     },
     "DIFÍCIL": {
         "lives": 3,
-        "boss_hp": 2000,
+        "boss_hp": 1000,
         "bullet_speed": 1.18,
         "density": 1.35,
         "graze_radius": 16,
@@ -98,6 +98,7 @@ DIFFICULTY_ORDER = tuple(DIFFICULTIES)
 # ---------------------------------------------------------------------------
 PLAYER_HITBOX = 4.5          # hitbox real: mucho menor que el sprite
 PLAYER_SHOOT_INTERVAL = 0.075
+PLAYER_GRAZE_PER_POWER = 20  # roces necesarios para subir un nivel de disparo
 PLAYER_INVULNERABLE = 2.5
 BOMB_COOLDOWN = 9.0
 BOMB_DAMAGE = 0  # la bomba solo despeja balas: no recorta la vida del jefe

@@ -81,13 +81,14 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    Los patrones circulares (anillos, espirales, cruces, flores) nacen en el
    centro del sprite; los abanicos, olas y muros salen de su borde inferior.
    Al recibir daño el sprite parpadea en blanco recortado a su silueta.
-   La vida del jefe es 1000 / 1400 / 2000 según dificultad, para que la pelea
-   dure lo suficiente aunque se juegue sin teledirigido.
+   La vida del jefe es 1000 en FÁCIL, 700 en NORMAL y 1000 en DIFÍCIL: el
+   ajuste compensa que sin teledirigido se impacta menos y mantiene la pelea
+   en una duración razonable.
 
 MECÁNICA DE JUEGO
 -----------------
 - Hitbox de 4.5 px aunque la nave sea de 30 px: rozar balas suma "graze",
-  puntos y sube el nivel de disparo.
+  puntos y sube el nivel de disparo cada 20 roces.
 - Tres niveles de disparo, vidas e invulnerabilidad tras el golpe.
 - El disparo teledirigido es una ayuda exclusiva de FÁCIL (C lo alterna);
   en NORMAL y DIFÍCIL hay que apuntar con la nave para derrotar al jefe.

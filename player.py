@@ -12,8 +12,8 @@ import math
 import pygame
 
 from Bullet import Bullet
-from config import (CYAN, GREEN, PLAYER_HITBOX, PLAYER_INVULNERABLE,
-                    PLAYER_SHOOT_INTERVAL, WHITE, YELLOW)
+from config import (CYAN, GREEN, PLAYER_GRAZE_PER_POWER, PLAYER_HITBOX,
+                    PLAYER_INVULNERABLE, PLAYER_SHOOT_INTERVAL, WHITE, YELLOW)
 
 
 class Player:
@@ -122,7 +122,7 @@ class Player:
 
     def add_graze(self) -> None:
         self.graze += 1
-        if self.graze % 35 == 0:
+        if self.graze % PLAYER_GRAZE_PER_POWER == 0:
             self.power = min(3, self.power + 1)
 
     def draw(self, screen: pygame.Surface) -> None:
