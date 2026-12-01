@@ -39,6 +39,13 @@ class MusicState:
     high: float = 0.5
     # True si en este frame la reproducción cruzó un onset real.
     accent: bool = False
+    # Fuerza 0..1 del onset cruzado (los golpes fuertes se notan más).
+    accent_strength: float = 0.0
+    # Estructura: índice de sección, cambio de sección y frase de 16 compases.
+    section_index: int = 0
+    section_change: bool = False
+    phrase: int = 0
+    phrase_event: bool = False
 
 
 class Conductor:
@@ -58,6 +65,11 @@ class Conductor:
         # Seguimiento de onsets para los acentos (micro-ráfagas en los golpes).
         self._last_onset_pos: float | None = None
         self._last_accent_time = -1.0
+        # Estructura de la canción: el primer frame no cuenta como cambio.
+        self._last_section_index = -1
+        self._last_phrase = -1
+        # Retardo de audio configurable (compensa la latencia del dispositivo).
+        self.audio_offset = 0.0
         bass, mid, high = analysis.sample_bands(0.0)
         self.state = MusicState(0.0, analysis.duration, analysis.bpm, 0.5, 0.0,
                                 False, False, False, -1, 0, 0.0, 0, "INTRO",
@@ -66,6 +78,14 @@ class Conductor:
     def set_time_fn(self, fn) -> None:
         """Permite inyectar un reloj propio (útil en pruebas o para seeks)."""
         self._time_fn = fn
+
+    def set_audio_offset(self, seconds: float) -> None:
+        """Desplaza los eventos musicales respecto al reloj de reproducción.
+
+        Un valor positivo retrasa los ataques: útil cuando el dispositivo
+        reproduce el sonido con latencia y los golpes se oyen más tarde.
+        """
+        self.audio_offset = max(-0.15, min(0.15, float(seconds)))
 
     def start(self) -> None:
         self._started = True
@@ -76,6 +96,8 @@ class Conductor:
         self._last_half = -1
         self._last_onset_pos = None
         self._last_accent_time = -1.0
+        self._last_section_index = -1
+        self._last_phrase = -1
 
     def reset(self) -> None:
         self._started = False
@@ -98,6 +120,8 @@ class Conductor:
         self._last_half = -1
         self._last_onset_pos = None
         self._last_accent_time = -1.0
+        self._last_section_index = -1
+        self._last_phrase = -1
         return self._scrub_time
 
     def scrub(self, delta: float) -> float:
@@ -116,6 +140,8 @@ class Conductor:
         self._last_half = -1
         self._last_onset_pos = None
         self._last_accent_time = -1.0
+        self._last_section_index = -1
+        self._last_phrase = -1
         return position
 
     def _music_clock(self) -> float:
@@ -142,12 +168,15 @@ class Conductor:
         song_time = (self._scrub_time if self._scrub_time is not None
                      else self._time_fn() if self._time_fn else self._music_clock())
         duration = max(self.analysis.duration, 0.001)
-        local_time = song_time % duration
+        # El offset positivo retrasa los eventos: si el audio se oye tarde,
+        # los ataques esperan lo mismo y vuelven a caer sobre el golpe oído.
+        local_time = (song_time - self.audio_offset) % duration
 
         # Acento: la reproducción cruzó al menos un onset real desde el frame
         # anterior. El cooldown evita ráfagas cuando los onsets están muy
         # juntos; el jefe decide después si tiene intensidad suficiente.
         accent = False
+        accent_strength = 0.0
         onsets = self.analysis.onset_times
         if len(onsets):
             prev = self._last_onset_pos
@@ -163,6 +192,14 @@ class Conductor:
                 if hi > lo and local_time - self._last_accent_time >= 0.22:
                     accent = True
                     self._last_accent_time = local_time
+                    strengths = self.analysis.onset_strength
+                    if strengths is not None and len(strengths):
+                        a = max(0, min(lo, len(strengths) - 1))
+                        b = max(a + 1, min(hi, len(strengths)))
+                        accent_strength = max(
+                            0.0, min(1.0, float(max(strengths[a:b]))))
+                    else:
+                        accent_strength = 0.6
                 self._last_onset_pos = local_time
 
         energy, target = self.analysis.sample(local_time)
@@ -193,12 +230,18 @@ class Conductor:
         intensity = self._intensity
         tier = 0 if intensity < 0.32 else 1 if intensity < 0.55 else 2 if intensity < 0.78 else 3
 
-        if local_time < 6.0:
-            section = "INTRO"
-        elif duration - local_time < 10.0:
-            section = "OUTRO"
-        else:
-            section = ("CALMA", "CRECIENDO", "CLÍMAX", "FRENESÍ")[tier]
+        # Sección real de la canción (intro, creciendo, clímax, calma, outro).
+        section_index, section = self.analysis.section_at(local_time)
+        section_change = (self._last_section_index >= 0
+                          and section_index != self._last_section_index)
+        self._last_section_index = section_index
+
+        bar = beat_index // 4
+        phrase = bar // 16
+        phrase_event = False
+        if downbeat and phrase != self._last_phrase:
+            phrase_event = True
+            self._last_phrase = phrase
 
         self.state = MusicState(
             time=song_time,
@@ -210,7 +253,7 @@ class Conductor:
             downbeat=downbeat,
             halfbeat=halfbeat,
             beat_index=beat_index,
-            bar=beat_index // 4,
+            bar=bar,
             beat_phase=beat_phase,
             tier=tier,
             section=section,
@@ -218,5 +261,10 @@ class Conductor:
             mid=mid,
             high=high,
             accent=accent,
+            accent_strength=accent_strength,
+            section_index=section_index,
+            section_change=section_change,
+            phrase=phrase,
+            phrase_event=phrase_event,
         )
         return self.state

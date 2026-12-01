@@ -16,7 +16,7 @@ CONTROLES
     Flechas o WASD .......... mover
     Z o ESPACIO ............. disparar (mantener pulsado)
     SHIFT ................... concentrar: va más despacio y muestra el hitbox
-    X o CTRL IZQUIERDO ...... bomba: limpia balas y daña al jefe
+    X o CTRL IZQUIERDO ...... bomba: limpia balas (no daña al jefe)
     P o ESC ................. pausa
     M ....................... silenciar / reactivar
     F ....................... pantalla completa / ventana
@@ -50,11 +50,15 @@ Dentro de O (disponible en el menú, en pausa y en plena partida):
     EFECTOS ................. volumen de sonidos del jefe/jugador
     FPS ..................... 30, 60, 120 o 144
     PANTALLA ................ completa a resolución nativa o ventana 4:3
+    SINCRONÍA ............... offset de audio de -150 a +150 ms (pasos de 10)
 
 ↑/↓ elige la fila, ←/→ ajusta y ENTER/ESC vuelve. Los ajustes se guardan en
 assets/.helltunes_settings.json y se conservan entre partidas. En pantalla
 completa el juego dibuja siempre en 1200x900 y se escala con barras negras
 para no deformar la imagen.
+Si el dispositivo reproduce el sonido con latencia, sube SINCRONÍA en pasos
+de 10 ms hasta que los ataques vuelvan a caer sobre el golpe que oyes; un
+valor positivo retrasa los eventos del juego respecto al archivo.
 
 CÓMO FUNCIONA LA SINCRONIZACIÓN
 -------------------------------
@@ -64,15 +68,21 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    (43 BPM para una canción de 172), así que el tempo se normaliza a
    ~100-185 BPM y después se busca la fase que mejor alinea los beats con
    los onsets. Si un beat cae a menos de 40 ms de un golpe real, se pega a él
-   para que el desfase no se acumule en canciones largas. El resultado se
+   para que el desfase no se acumule en canciones largas. También se guarda
+   la fuerza relativa de cada onset (para distinguir golpes débiles y fuertes)
+   y una estructura aproximada en bloques de 8 compases (intro, creciendo,
+   clímax, calma y outro). El resultado se
    guarda en una caché .npz por canción dentro de assets/songs/ (se reutiliza
    mientras la canción no cambie).
 
 2. conductor.py sigue la reproducción real (pygame.mixer.music.get_pos(),
    con reloj de respaldo) y entrega en cada frame: beat, downbeat, energía,
-   intensidad 0..1, sección de la canción y un "tier" de 0 a 3. También avisa
-   con ``accent`` cuando la reproducción cruza un onset real, con un pequeño
-   cooldown para no saturar.
+   intensidad 0..1, sección real de la canción, cambio de sección, frase de
+   16 compases y un "tier" de 0 a 3. También avisa con ``accent`` cuando la
+   reproducción cruza un onset real (con un pequeño cooldown para no
+   saturar) y entrega la fuerza de ese golpe en ``accent_strength``. El
+   offset de SINCRONÍA se aplica aquí: desplaza los eventos sin tocar el
+   archivo de música ni la caché.
 
    Además se calculan tres bandas espectrales (graves 30-250 Hz, medios
    250-2000 Hz y agudos 2000-9000 Hz), equilibradas entre sí, que llegan al
@@ -88,10 +98,13 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    Además, cada canción tiene una "firma" estable: dos patrones del tier
    actual reciben más peso, así que cada tema desarrolla motivos
    reconocibles sin necesidad de niveles escritos a mano.
-   Además, cuando la intensidad supera el 28 %, cada acento por onset lanza
-   una micro-ráfaga de 2-4 balas (abanico grave, dardos agudos u orbes
-   medios), para que los golpes fuertes de la canción se noten incluso entre
-   los beats del patrón grande.
+   Además, cuando la intensidad supera el 28 %, cada acento por onset
+   responde según su fuerza: los débiles solo pulsan visualmente, los medios
+   lanzan una micro-ráfaga de 2-5 balas y los fuertes avisan con un anillo y
+   disparan poco después un abanico más grande. En los cambios de sección y
+   cada 16 compases aparece un setpiece telegrafiado (muro con hueco, barrido
+   amplio o anillo roto) elegido de forma estable por canción/sección, para
+   que cada tema tenga momentos grandes y reconocibles.
    En las partes tranquilas hay un patrón por compás (anillos lentos,
    abanicos, olas, anillo roto); al crecer la intensidad aparecen espirales,
    flores, cruces, molinetes y lluvia lateral; en el clímax entran barreras,
@@ -105,7 +118,11 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    estrellas y tormentas) nacen en el centro del sprite; los abanicos, olas,
    cortinas y muros salen de su borde inferior; la lluvia lateral y cruzada
    entra desde los bordes de la pantalla.
-   Al recibir daño el sprite parpadea en blanco recortado a su silueta.
+   Al recibir daño el sprite parpadea en blanco recortado a su silueta, y el
+   destello del cambio de fase usa la misma silueta: nunca se pinta el
+   rectángulo completo de la hitbox. El jefe se mueve en pasos de compás
+   (elige destino en cada downbeat y se desliza hasta él) y su balanceo
+   vertical sigue la fase del beat, en vez de una senoide libre.
    La vida del jefe es 1000 en FÁCIL, 700 en NORMAL y 900 en DIFÍCIL: el
    ajuste compensa que sin teledirigido se impacta menos y mantiene la pelea
    en una duración razonable.
@@ -156,11 +173,12 @@ PRUEBAS
 
 Simula 30 segundos de partida con un reloj musical controlado, verifica que
 aparezcan patrones, que el jefe reciba daño, los cambios de fase, la
-victoria, el game over, las bandas espectrales, la variedad/anti-repetición
-de patrones, las opciones (volumen, FPS, mute, menú, pantalla) y el
-scrubber con su overlay. Al terminar restaura tus ajustes originales. Usa
-controladores dummy de SDL, así que funciona sin pantalla ni tarjeta de
-sonido.
+victoria, el game over, las bandas espectrales, las secciones y la fuerza de
+los onsets, los setpieces telegrafiados, la variedad/anti-repetición de
+patrones, el recorte del sprite en los destellos, las opciones (volumen,
+FPS, sincronía, mute, menú, pantalla) y el scrubber con su overlay. Al
+terminar restaura tus ajustes originales. Usa controladores dummy de SDL,
+así que funciona sin pantalla ni tarjeta de sonido.
 
 IDEAS FUTURAS
 -------------

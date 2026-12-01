@@ -181,6 +181,7 @@ def draw_options(screen: pygame.Surface, settings: dict, index: int, muted: bool
         ("EFECTOS", f"{int(settings['sfx_volume'] * 100):3d}%", settings["sfx_volume"]),
         ("FPS", f"{settings['fps']} FPS", None),
         ("PANTALLA", "COMPLETA" if settings["fullscreen"] else "VENTANA", None),
+        ("SINCRONÍA", f"{settings['audio_offset_ms']:+d} ms", None),
     ]
     for i, (label, value, ratio) in enumerate(rows):
         y = box.top + 118 + i * 76
@@ -352,6 +353,7 @@ def draw_scrubber(screen: pygame.Surface, music, scrubbing: bool) -> None:
 
     text(screen, f"{_clock(music.time % music.duration)} / {_clock(music.duration)}"
          f"   beat {music.beat_index}   compás {music.bar}   tier {music.tier}"
+         f"   {music.section}   frase {music.phrase}"
          f"   G {music.bass:.2f}  M {music.mid:.2f}  A {music.high:.2f}",
          x, y - 28, 16, WHITE)
     hint = ("1/2 ±1 beat     3/4 ±5 s     L reanudar" if scrubbing

@@ -32,6 +32,10 @@ from ui import (draw_hud, draw_level_select, draw_options, draw_pause,
 
 TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS, LEVEL_SELECT = range(7)
 
+# Orden de las filas de opciones (debe coincidir con ui.draw_options).
+OPTION_KEYS = ("music_volume", "sfx_volume", "fps", "fullscreen",
+               "audio_offset_ms")
+
 
 class Game:
     def __init__(self):
@@ -74,6 +78,7 @@ class Game:
         self.sound.set_sfx_volume(self.settings["sfx_volume"])
         self.analysis = get_analysis(self.song_path)
         self.conductor = Conductor(self.analysis)
+        self.conductor.set_audio_offset(self.settings["audio_offset_ms"] / 1000.0)
         self.particles = ParticleSystem()
 
         self.state = TITLE
@@ -158,6 +163,7 @@ class Game:
         settings["sfx_volume"] = min(1.0, max(0.0, float(settings["sfx_volume"])))
         settings["fps"] = min(FPS_OPTIONS, key=lambda f: abs(f - int(settings["fps"])))
         settings["fullscreen"] = bool(settings["fullscreen"])
+        settings["audio_offset_ms"] = min(150, max(-150, int(settings["audio_offset_ms"])))
         return settings
 
     def _save_settings(self) -> None:
@@ -216,7 +222,7 @@ class Game:
         self.state = self.options_return
 
     def adjust_option(self, direction: int) -> None:
-        key = ("music_volume", "sfx_volume", "fps", "fullscreen")[self.options_index]
+        key = OPTION_KEYS[self.options_index]
         if key in ("music_volume", "sfx_volume"):
             current = self.settings[key]
             value = round(min(1.0, max(0.0, current + direction * 0.05)), 2)
@@ -229,6 +235,11 @@ class Game:
             index = FPS_OPTIONS.index(self.settings["fps"])
             self.settings["fps"] = FPS_OPTIONS[(index + direction) % len(FPS_OPTIONS)]
             self.target_fps = self.settings["fps"]
+        elif key == "audio_offset_ms":
+            value = self.settings["audio_offset_ms"] + direction * 10
+            value = max(-150, min(150, value))
+            self.settings["audio_offset_ms"] = value
+            self.conductor.set_audio_offset(value / 1000.0)
         else:
             self.set_display_mode(not self.settings["fullscreen"])
         self._save_settings()
@@ -298,6 +309,7 @@ class Game:
                 return
             self.analysis = analysis
             self.conductor = Conductor(analysis)
+            self.conductor.set_audio_offset(self.settings["audio_offset_ms"] / 1000.0)
             self.song_path = path
             self.song_title = song_title(path)
             self._set_current_best()
@@ -432,9 +444,9 @@ class Game:
 
             if self.state == OPTIONS:
                 if key == pygame.K_UP:
-                    self.options_index = (self.options_index - 1) % 4
+                    self.options_index = (self.options_index - 1) % len(OPTION_KEYS)
                 elif key == pygame.K_DOWN:
-                    self.options_index = (self.options_index + 1) % 4
+                    self.options_index = (self.options_index + 1) % len(OPTION_KEYS)
                 elif key == pygame.K_LEFT:
                     self.adjust_option(-1)
                 elif key == pygame.K_RIGHT:

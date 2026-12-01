@@ -47,6 +47,8 @@ DEFAULT_SETTINGS = {
     "sfx_volume": 1.0,
     "fps": 60,
     "fullscreen": False,
+    # Compensación de latencia de audio en milisegundos (-150..150).
+    "audio_offset_ms": 0,
 }
 
 # ---------------------------------------------------------------------------

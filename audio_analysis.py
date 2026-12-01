@@ -32,7 +32,10 @@ from config import DEFAULT_MUSIC
 TARGET_SR = 22050   # suficiente para análisis rítmico y mitad de memoria
 FRAME_SIZE = 1024   # ~46 ms por ventana
 HOP_SIZE = 512      # ~23 ms entre ventanas
-CACHE_VERSION = "8"  # sube al cambiar tempo, beats o bandas espectrales
+CACHE_VERSION = "9"  # sube al cambiar tempo, beats, bandas, onsets o secciones
+
+# Etiquetas de las secciones detectadas (el índice es el valor guardado).
+SECTION_NAMES = ("INTRO", "CRECIENDO", "CLÍMAX", "CALMA", "OUTRO")
 
 
 @dataclass
@@ -49,6 +52,11 @@ class MusicAnalysis:
     source: str = ""
     # (n_frames, 3): energía normalizada en graves / medios / agudos.
     bands: np.ndarray | None = None
+    # Fuerza relativa (0..1) de cada onset, alineada con onset_times.
+    onset_strength: np.ndarray | None = None
+    # Estructura de la canción: inicio y etiqueta de cada sección.
+    section_times: np.ndarray | None = None
+    section_labels: np.ndarray | None = None
 
     def sample(self, t: float) -> tuple[float, float]:
         """Devuelve (energía, intensidad) en el segundo *t*."""
@@ -72,6 +80,19 @@ class MusicAnalysis:
             return 0.0, 0.0, 0.0
         row = self.bands[i]
         return float(row[0]), float(row[1]), float(row[2])
+
+    def section_at(self, t: float) -> tuple[int, str]:
+        """Devuelve (índice, etiqueta) de la sección que suena en *t*."""
+        if self.section_times is None or len(self.section_times) == 0:
+            return 0, SECTION_NAMES[0]
+        i = int(np.searchsorted(self.section_times, t, side="right")) - 1
+        i = max(0, min(i, len(self.section_times) - 1))
+        if self.section_labels is None or i >= len(self.section_labels):
+            return i, SECTION_NAMES[0]
+        label = int(self.section_labels[i])
+        if 0 <= label < len(SECTION_NAMES):
+            return i, SECTION_NAMES[label]
+        return i, SECTION_NAMES[0]
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +153,60 @@ def _normalize_bpm(bpm: float) -> float:
     if bpm > 185.0 and bpm / 2.0 >= 70.0:
         bpm /= 2.0
     return bpm
+
+
+def _detect_sections(intensity: np.ndarray, frame_rate: float, bpm: float,
+                     duration: float) -> tuple[np.ndarray, np.ndarray]:
+    """Estructura aproximada de la canción en bloques de 8 compases.
+
+    No pretende ser un análisis formal: agrupa la energía media en bloques y
+    etiqueta cada uno como intro, creciendo, clímax, calma u outro. El jefe
+    usa estos cambios para colocar eventos grandes (setpieces) en los sitios
+    donde la canción realmente cambia, en vez de cada beat.
+    """
+    if duration <= 0.0 or len(intensity) == 0:
+        return (np.zeros(1, dtype=np.float32),
+                np.zeros(1, dtype=np.int8))
+
+    bar_seconds = 4.0 * 60.0 / max(bpm, 1.0)
+    block = min(18.0, max(6.0, bar_seconds * 8.0))
+    starts = np.arange(0.0, duration, block, dtype=np.float32)
+    if len(starts) == 0:
+        starts = np.zeros(1, dtype=np.float32)
+
+    means = np.empty(len(starts), dtype=np.float32)
+    for i, start in enumerate(starts):
+        a = min(len(intensity), max(0, int(start * frame_rate)))
+        b = min(len(intensity), max(a + 1, int((start + block) * frame_rate)))
+        means[i] = float(intensity[a:b].mean()) if a < len(intensity) else 0.0
+
+    # Suavizado entre bloques: evita que un solo compás ruidoso cambie la
+    # sección y produzca un setpiece en medio de una frase tranquila.
+    smooth = _moving_average(means, 3) if len(means) >= 3 else means
+    lo, hi = np.percentile(smooth, (20, 80))
+    norm = np.clip((smooth - lo) / max(float(hi - lo), 1e-6), 0.0, 1.0)
+
+    labels = np.empty(len(starts), dtype=np.int8)
+    for i, start in enumerate(starts):
+        if i == 0 or start < duration * 0.08:
+            labels[i] = 0                      # INTRO
+        elif i == len(starts) - 1 or duration - start < duration * 0.10:
+            labels[i] = 4                      # OUTRO
+        elif norm[i] >= 0.70:
+            labels[i] = 2                      # CLÍMAX
+        elif norm[i] <= 0.30:
+            labels[i] = 3                      # CALMA
+        else:
+            labels[i] = 1                      # CRECIENDO
+
+    # Solo guardamos los puntos donde cambia la etiqueta.
+    times = [float(starts[0])]
+    values = [int(labels[0])]
+    for i in range(1, len(labels)):
+        if labels[i] != labels[i - 1]:
+            times.append(float(starts[i]))
+            values.append(int(labels[i]))
+    return np.array(times, dtype=np.float32), np.array(values, dtype=np.int8)
 
 
 def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
@@ -206,6 +281,16 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
             if not onset_frames or i - onset_frames[-1] >= min_gap:
                 onset_frames.append(i)
     onset_times = np.array(onset_frames, dtype=np.float32) / frame_rate
+    if onset_frames:
+        # Fuerza del golpe relativa a la energía local: los golpes fuertes
+        # destacan sobre el acompañamiento sin depender del volumen global.
+        frames = np.asarray(onset_frames, dtype=np.int64)
+        peaks = flux[frames]
+        baseline = local_mean[frames] + 0.05
+        ratio = peaks / baseline
+        onset_strength = _normalize(ratio, lo=10, hi=95)
+    else:
+        onset_strength = np.zeros(0, dtype=np.float32)
 
     # Tempo: autocorrelación del flujo espectral, limitada a 70..180 BPM.
     env = flux - float(flux.mean())
@@ -252,8 +337,12 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
         snapped = np.where(dist <= 0.040, nearest, beat_times)
         keep = np.concatenate(([True], np.diff(snapped) > 0.030))
         beat_times = snapped[keep].astype(np.float32)
+
+    section_times, section_labels = _detect_sections(intensity, frame_rate,
+                                                     bpm, duration)
     print(f"[audio] {os.path.basename(path)}: {duration:.1f}s, {bpm:.1f} BPM, "
-          f"{len(beat_times)} beats, {len(onset_times)} onsets")
+          f"{len(beat_times)} beats, {len(onset_times)} onsets, "
+          f"{len(section_times)} secciones")
 
     return MusicAnalysis(
         duration=duration,
@@ -265,6 +354,9 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
         frame_rate=frame_rate,
         source=os.path.basename(path),
         bands=bands,
+        onset_strength=onset_strength,
+        section_times=section_times,
+        section_labels=section_labels,
     )
 
 
@@ -287,8 +379,13 @@ def synthetic_analysis(duration: float = 157.0, bpm: float = 128.0) -> MusicAnal
     high = np.clip(0.30 + 0.4 * (1 - swell) + 0.2 * kick, 0, 1)
     bands = np.stack((bass, mid, high), axis=1).astype(np.float32)
     print(f"[audio] Usando pista sintética ({bpm:.0f} BPM)")
+    onset_strength = np.full(len(beat_times), 0.65, dtype=np.float32)
+    section_times = np.array([0.0, duration * 0.35, duration * 0.70,
+                              duration * 0.90], dtype=np.float32)
+    section_labels = np.array([0, 2, 3, 4], dtype=np.int8)
     return MusicAnalysis(duration, bpm, beat_times, beat_times, energy,
-                         intensity, frame_rate, "sintética", bands)
+                         intensity, frame_rate, "sintética", bands,
+                         onset_strength, section_times, section_labels)
 
 
 def _cache_path(path: str) -> str:
@@ -325,6 +422,12 @@ def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
                         frame_rate=float(data["frame_rate"]),
                         source=str(data["source"]),
                         bands=data["bands"] if "bands" in data else None,
+                        onset_strength=(data["onset_strength"]
+                                        if "onset_strength" in data else None),
+                        section_times=(data["section_times"]
+                                       if "section_times" in data else None),
+                        section_labels=(data["section_labels"]
+                                        if "section_labels" in data else None),
                     )
                     print(f"[audio] Análisis leído de caché: {result.bpm:.1f} BPM")
                     return result
@@ -347,6 +450,12 @@ def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
             energy=result.energy,
             intensity=result.intensity,
             bands=np.zeros((0, 3), dtype=np.float32) if result.bands is None else result.bands,
+            onset_strength=(np.zeros(0, dtype=np.float32)
+                            if result.onset_strength is None else result.onset_strength),
+            section_times=(np.zeros(0, dtype=np.float32)
+                           if result.section_times is None else result.section_times),
+            section_labels=(np.zeros(0, dtype=np.int8)
+                            if result.section_labels is None else result.section_labels),
             frame_rate=np.array(result.frame_rate),
             source=np.array(result.source),
         )

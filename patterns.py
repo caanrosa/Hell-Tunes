@@ -524,34 +524,81 @@ def dominant_band(state) -> str:
     return "mid"
 
 
-def fire_accent(boss, state) -> None:
+def fire_accent(boss, state, strength: float = 0.5) -> None:
     """Micro-ráfaga que cae exactamente en un onset real de la canción.
 
-    No es un patrón completo: son 2-4 balas y el jefe solo la usa cuando la
-    intensidad musical es suficiente. Sirve para que los golpes fuertes se
-    noten aunque el patrón grande siga su propio compás.
+    No es un patrón completo: son 2-5 balas y el jefe solo la usa cuando la
+    intensidad musical es suficiente. Los onsets fuertes añaden una bala y
+    algo más de velocidad; los débiles apenas se ven. Sirve para que los
+    golpes fuertes se noten aunque el patrón grande siga su propio compás.
     """
+    strength = max(0.0, min(1.0, strength))
+    strong = strength >= 0.62
     band = dominant_band(state)
     aim = _aim(boss)
-    power = 0.55 + 0.75 * state.intensity
+    power = (0.55 + 0.75 * state.intensity) * (0.88 + 0.22 * strength)
     speed = boss.bullet_speed_mult * power
     if band == "bass":
-        n = 3
+        n = 3 + (1 if strong else 0)
         for i in range(n):
             angle = aim + (i - (n - 1) / 2) * 0.17
             boss.spawn(angle, 175 * speed, color=RED, radius=5, style="dart")
     elif band == "high":
-        n = 2 + int(state.intensity * 2)
+        n = 2 + int(state.intensity * 2) + (1 if strong else 0)
         for i in range(n):
             angle = aim + (i - (n - 1) / 2) * 0.13
             boss.spawn(angle, 245 * speed, color=CYAN, radius=4, style="dart")
     else:
-        n = 4
+        n = 4 + (1 if strength >= 0.65 else 0)
         for i in range(n):
             angle = DOWN + (i / (n - 1) - 0.5) * 0.9
             boss.spawn(angle, 165 * speed, color=MAGENTA, radius=4,
                        wave_amp=16, wave_freq=3.0)
     boss.shoot_sound()
+
+
+SETPIECE_KINDS = ("muro", "barrido", "anillo")
+
+
+def fire_setpiece(boss, state, kind: str | None = None) -> str:
+    """Ataque grande y legible que marca un cambio de sección o de frase.
+
+    Se elige de forma estable por canción/sección/compás, así que no cae al
+    azar: cada tema desarrolla sus propios "momentos". El jefe lo telegrafía
+    con un anillo antes de dispararlo.
+    """
+    seed = song_seed(boss)
+    if kind not in SETPIECE_KINDS:
+        kind = SETPIECE_KINDS[(seed + state.section_index
+                               + state.bar) % len(SETPIECE_KINDS)]
+    power = boss.bullet_speed_mult * (0.85 + 0.25 * state.intensity)
+    aim = _aim(boss)
+    if kind == "muro":
+        gap_center = boss.player.rect.centerx
+        gap = max(90, 132 - 14 * state.tier)
+        for x in range(24, boss.screen_width - 12, 40):
+            if abs(x - gap_center) < gap:
+                continue
+            boss.spawn(DOWN, 150 * power, x=x, y=-30, color=RED,
+                       radius=6, style="dart", life=9)
+    elif kind == "barrido":
+        n = 18 + 4 * state.tier
+        for i in range(n):
+            angle = aim - 1.4 + 2.8 * i / (n - 1)
+            boss.spawn(angle, 185 * power, color=ORANGE, radius=5,
+                       style="dart", life=7)
+    else:  # anillo
+        n = 24 + 4 * state.tier
+        offset = boss.angle * 0.4
+        gap = 0.45 + 0.08 * state.tier
+        for i in range(n):
+            angle = offset + TAU * i / n
+            diff = (angle - aim + math.pi) % TAU - math.pi
+            if abs(diff) < gap:
+                continue
+            boss.spawn(angle, 165 * power, color=CYAN, radius=6, center=True)
+    boss.shoot_sound()
+    return kind
 
 
 def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:

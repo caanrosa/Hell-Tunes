@@ -17,8 +17,8 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame  # noqa: E402
 import pygame.surfarray as surfarray  # noqa: E402
 
-from config import (BOMB_DAMAGE, FPS_OPTIONS,
-                    PLAYER_GRAZE_PER_POWER)  # noqa: E402
+from config import (BOMB_DAMAGE, FPS_OPTIONS, HEIGHT,
+                    PLAYER_GRAZE_PER_POWER, WIDTH)  # noqa: E402
 from Main import (GAME_OVER, LEVEL_SELECT, OPTIONS, PLAYING, TITLE, VICTORY,
                   Game)  # noqa: E402
 
@@ -63,6 +63,18 @@ def main() -> None:
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(10, 10)
     assert game.state == PLAYING, f"estado inesperado: {game.state}"
+    from audio_analysis import SECTION_NAMES
+    # El análisis debe traer estructura y fuerza de onsets.
+    assert game.analysis.onset_strength is not None, "faltan fuerzas de onset"
+    assert len(game.analysis.onset_strength) == len(game.analysis.onset_times), \
+        "las fuerzas de onset no están alineadas"
+    assert game.analysis.section_times is not None and len(game.analysis.section_times), \
+        "faltan secciones detectadas"
+    assert all(b > a for a, b in zip(game.analysis.section_times,
+                                     game.analysis.section_times[1:])), \
+        "las secciones no están ordenadas"
+    assert game.conductor.state.section in SECTION_NAMES, \
+        f"sección desconocida: {game.conductor.state.section}"
     # El piloto automático no esquiva: vidas altas para que la prueba no
     # dependa de la suerte y se centre en patrones, daño y estados.
     game.player.lives = 99
@@ -89,6 +101,23 @@ def main() -> None:
     assert game.enemy.health < game.enemy.max_health * 0.8, "el jugador no hizo daño suficiente"
     assert game.conductor.state.beat_index > 50, "no se detectaron beats"
     assert game.enemy.accent_count > 0, "los onsets no dispararon acentos"
+    assert game.conductor.state.accent_strength >= 0.0
+
+    # Setpiece de sección: se agenda con aviso y dispara tras el retardo.
+    game.enemy.bullets.clear()
+    game.enemy.transition = 0.0
+    game.enemy._setpiece_cooldown = 0.0
+    fake_state = game.conductor.state
+    fake_state.section_change = True
+    fake_state.phrase_event = True
+    game.enemy.update(DT, WIDTH, HEIGHT, fake_state)
+    assert game.enemy._setpiece_timer > 0, "el setpiece no se agendó"
+    for _ in range(50):
+        game.enemy.update(DT, WIDTH, HEIGHT, fake_state)
+    assert game.enemy.setpiece_count > 0, "el setpiece no llegó a disparar"
+    game.enemy.bullets.clear()
+    game.enemy._setpiece_timer = 0.0
+    game.enemy._setpiece_kind = None
 
     # Tempo: la corrección de octavas debe rescatar canciones lentas a 43 BPM.
     from audio_analysis import _normalize_bpm
@@ -118,6 +147,10 @@ def main() -> None:
     # El parpadeo del jefe debe recortarse a su sprite (mismo alpha), no un rectángulo.
     assert (surfarray.array_alpha(game.enemy.flash_image)
             == surfarray.array_alpha(game.enemy.image)).all(), "flash con rectángulo opaco"
+    # También el tinte del cambio de fase.
+    assert (surfarray.array_alpha(game.enemy._sprite_tint(120))
+            == surfarray.array_alpha(game.enemy.image)).all(), \
+        "el cambio de fase vuelve a pintar la hitbox completa"
 
     # Los ataques circulares salen del centro del sprite.
     from patterns import RingAttack
@@ -198,6 +231,17 @@ def main() -> None:
     assert game.settings["fps"] in FPS_OPTIONS
     assert game.target_fps == game.settings["fps"]
 
+    # Sincronía: la última fila ajusta el offset de audio en pasos de 10 ms.
+    game.settings["audio_offset_ms"] = 0
+    game.conductor.set_audio_offset(0.0)
+    game.options_index = 4
+    game.adjust_option(1)
+    assert game.settings["audio_offset_ms"] == 10, "la sincronía no subió"
+    assert abs(game.conductor.audio_offset - 0.01) < 1e-6, \
+        "el offset no llegó al conductor"
+    game.adjust_option(-1)
+    assert game.settings["audio_offset_ms"] == 0, "la sincronía no volvió a 0"
+
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m))
     step(2)
     assert game.sound.muted
@@ -263,6 +307,7 @@ def main() -> None:
     assert not game.player.homing
 
     game.settings.update(original_settings)
+    game.conductor.set_audio_offset(game.settings["audio_offset_ms"] / 1000.0)
     game._save_settings()
     print("[smoke] OK: análisis, niveles, patrones, fases, victoria, derrota y opciones")
     pygame.quit()

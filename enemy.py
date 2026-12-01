@@ -17,7 +17,8 @@ import pygame
 
 from Bullet import Bullet
 from config import BOSS_IMAGE, BOSS_PHASE_HP, BOSS_TRANSITION, MAGENTA, PHASE_COLORS, RED, WHITE
-from patterns import RingAttack, fire_accent, pick_attacks
+from patterns import (SETPIECE_KINDS, RingAttack, fire_accent, fire_setpiece,
+                      pick_attacks, song_seed)
 
 MAX_BULLETS = 1100
 
@@ -67,6 +68,22 @@ class Enemy:
         self._last_beat = -1
         self._last_tier = 0
         self.accent_count = 0
+        self.weak_accent_count = 0
+        self.setpiece_count = 0
+        # Acentos fuertes: se telegrafían con un anillo y disparan poco después.
+        self._accent_timer = 0.0
+        self._accent_strength = 0.0
+        # Setpieces de sección: también avisan antes de disparar.
+        self._setpiece_timer = 0.0
+        self._setpiece_kind: str | None = None
+        self._setpiece_cooldown = 6.0
+        # Movimiento sincronizado: se elige un destino en cada downbeat.
+        self.base_y = 92
+        self._move_from_x = float(self.rect.centerx)
+        self._move_to_x = float(self.rect.centerx)
+        self._move_t = 1.0
+        self._move_dur = 0.5
+        self._last_move_bar = -1
 
         try:
             self.image = pygame.image.load(BOSS_IMAGE).convert_alpha()
@@ -140,11 +157,39 @@ class Enemy:
         self.hit_flash = max(0.0, self.hit_flash - dt)
         self.flash = max(0.0, self.flash - dt)
         self.transition = max(0.0, self.transition - dt)
+        self._setpiece_cooldown = max(0.0, self._setpiece_cooldown - dt)
 
-        # Movimiento senoidal: se mantiene en la zona alta de la pantalla.
+        # Movimiento sincronizado con los compases: en cada downbeat se elige
+        # un destino y se interpola hasta él; el balanceo vertical sigue al
+        # beat. Sin música (menú/muerte) se usa la senoide de siempre.
         span = max(80.0, screen_width * 0.38 - self.rect.width)
-        self.rect.centerx = screen_width / 2 + math.sin(self.time * 0.45) * span
-        self.rect.centery = 92 + math.sin(self.time * 1.15) * 20
+        if music_state is not None:
+            bpm = max(music_state.bpm, 1.0)
+            if (music_state.downbeat and self.transition <= 0
+                    and music_state.bar != self._last_move_bar):
+                self._last_move_bar = music_state.bar
+                phase = music_state.bar * 1.618 + music_state.section_index * 0.7
+                target = screen_width / 2 + math.sin(phase) * span
+                if music_state.bar % 4 == 3:
+                    # Cada 4 compases vuelve cerca del centro: respiro visual.
+                    target = screen_width / 2 + math.sin(phase) * span * 0.3
+                self._move_from_x = float(self.rect.centerx)
+                self._move_to_x = target
+                self._move_t = 0.0
+                self._move_dur = max(0.18, min(0.85, 120.0 / bpm))
+            if self._move_t < 1.0:
+                self._move_t = min(1.0, self._move_t + dt / max(self._move_dur, 1e-3))
+                ease = self._move_t * self._move_t * (3.0 - 2.0 * self._move_t)
+                x = self._move_from_x + (self._move_to_x - self._move_from_x) * ease
+            else:
+                x = self._move_to_x
+            self.rect.centerx = int(x)
+            energy = 0.35 + 0.65 * music_state.energy
+            bob = 14.0 * (1.0 - music_state.beat_phase) ** 2 * energy
+            self.rect.centery = int(self.base_y + bob)
+        else:
+            self.rect.centerx = screen_width / 2 + math.sin(self.time * 0.45) * span
+            self.rect.centery = 92 + math.sin(self.time * 1.15) * 20
         self.rect.clamp_ip(pygame.Rect(0, 0, screen_width, screen_height // 2))
 
         for attack in self.active_attacks:
@@ -175,16 +220,80 @@ class Enemy:
                 RingAttack(self, music_state).fire(0.0)
             self._last_tier = music_state.tier
 
-            # Acento musical: micro-ráfaga en el golpe real, no en el beat.
+            # Setpiece: cambio de sección o frase de 16 compases. Se avisa
+            # con un anillo y dispara 0.55 s después, así que es legible.
+            trigger = music_state.section_change or music_state.phrase_event
+            if (trigger and self.transition <= 0
+                    and self._setpiece_cooldown <= 0.0
+                    and self._setpiece_timer <= 0.0
+                    and len(self.bullets) < MAX_BULLETS * 0.55):
+                seed = song_seed(self)
+                index = ((seed + music_state.section_index + music_state.bar)
+                         % len(SETPIECE_KINDS))
+                self._setpiece_kind = SETPIECE_KINDS[index]
+                self._setpiece_timer = 0.55
+                self.flash = max(self.flash, 0.18)
+                if self.particles is not None:
+                    self.particles.ring(self.rect.centerx, self.rect.centery,
+                                        WHITE, 30, 250)
+                    self.particles.burst(self.rect.centerx, self.rect.centery,
+                                         PHASE_COLORS[self.phase - 1],
+                                         10, 150, 0.5, 3)
+
+            # Acento musical: los golpes débiles solo pulsan; los medios
+            # lanzan una micro-ráfaga y los fuertes se telegrafían antes.
             if (music_state.accent and self.transition <= 0
                     and music_state.intensity >= 0.28
                     and len(self.bullets) < MAX_BULLETS * 0.85):
-                fire_accent(self, music_state)
-                self.accent_count += 1
-                if self.particles is not None:
-                    self.particles.burst(self.rect.centerx, self.rect.centery,
-                                         PHASE_COLORS[self.phase - 1],
-                                         3, 90, 0.22, 2.5)
+                strength = music_state.accent_strength
+                if strength >= 0.62:
+                    if self._accent_timer <= 0.0:
+                        self._accent_timer = 0.14
+                        self._accent_strength = strength
+                        self.flash = max(self.flash, 0.12)
+                        if self.particles is not None:
+                            self.particles.ring(self.rect.centerx,
+                                                self.rect.centery,
+                                                WHITE, 18, 190)
+                elif strength >= 0.22:
+                    fire_accent(self, music_state, strength)
+                    self.accent_count += 1
+                    if self.particles is not None:
+                        self.particles.burst(self.rect.centerx, self.rect.centery,
+                                             PHASE_COLORS[self.phase - 1],
+                                             3, 90, 0.22, 2.5)
+                else:
+                    self.weak_accent_count += 1
+                    if self.particles is not None:
+                        self.particles.burst(self.rect.centerx, self.rect.centery,
+                                             PHASE_COLORS[self.phase - 1],
+                                             2, 60, 0.18, 2.0)
+
+            # Temporizadores de los ataques telegrafiados.
+            if self._accent_timer > 0.0:
+                self._accent_timer -= dt
+                if self._accent_timer <= 0.0:
+                    self._accent_timer = 0.0
+                    if (self.transition <= 0
+                            and len(self.bullets) < MAX_BULLETS * 0.9):
+                        fire_accent(self, music_state, self._accent_strength)
+                        self.accent_count += 1
+                        if self.particles is not None:
+                            self.particles.burst(self.rect.centerx,
+                                                 self.rect.centery,
+                                                 PHASE_COLORS[self.phase - 1],
+                                                 5, 140, 0.3, 3.5)
+
+            if self._setpiece_timer > 0.0:
+                self._setpiece_timer -= dt
+                if self._setpiece_timer <= 0.0:
+                    self._setpiece_timer = 0.0
+                    if (self.transition <= 0
+                            and len(self.bullets) < MAX_BULLETS):
+                        fire_setpiece(self, music_state, self._setpiece_kind)
+                        self.setpiece_count += 1
+                        self._setpiece_cooldown = 18.0
+                    self._setpiece_kind = None
 
         bounds = (-40, -40, screen_width + 40, screen_height + 40)
         for bullet in self.bullets:
@@ -214,7 +323,8 @@ class Enemy:
         cx, cy = self.rect.center
         energy = music_state.energy if music_state else 0.5
         pulse = 1.0 - (music_state.beat_phase if music_state else 0.0)
-        aura = int(58 + energy * 34 + pulse * 16)
+        accent = getattr(music_state, "accent_strength", 0.0) if music_state else 0.0
+        aura = int(58 + energy * 34 + pulse * 16 + accent * 18)
         dark = tuple(c // 4 for c in color)
         pygame.draw.circle(screen, dark, (int(cx), int(cy)), aura, 2)
         pygame.draw.circle(screen, tuple(c // 2 for c in color),
@@ -223,13 +333,23 @@ class Enemy:
         screen.blit(self.flash_image if self.hit_flash > 0 else self.image, self.rect)
         if self.transition > 0:
             alpha = int(120 * (0.5 + 0.5 * math.sin(self.transition * 30)))
-            overlay = pygame.Surface(self.rect.size, pygame.SRCALPHA)
-            overlay.fill((*WHITE, alpha))
-            screen.blit(overlay, self.rect)
+            screen.blit(self._sprite_tint(alpha), self.rect)
 
         self.draw_health_bar(screen)
         for bullet in self.bullets:
             bullet.draw(screen)
+
+    def _sprite_tint(self, alpha: int) -> pygame.Surface:
+        """Devuelve el sprite en blanco recortado a su silueta.
+
+        Antes el cambio de fase cubría todo el ``rect`` con un rectángulo
+        blanco semitransparente: se veía la hitbox completa en vez del dibujo.
+        Ahora se reutiliza la silueta (alpha intacto) y solo se ajusta la
+        opacidad del blit.
+        """
+        overlay = self.flash_image.copy()
+        overlay.set_alpha(max(0, min(255, int(alpha))))
+        return overlay
 
     def draw_health_bar(self, screen: pygame.Surface) -> None:
         bar_width = max(120, self.rect.width * 2)
