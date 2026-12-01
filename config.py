@@ -114,3 +114,5 @@ BOMB_DAMAGE = 0  # la bomba solo despeja balas: no recorta la vida del jefe
 BOSS_SIZE = (110, 84)
 BOSS_PHASE_HP = (0.66, 0.33)  # umbrales de vida para fase 2 y 3
 BOSS_TRANSITION = 1.6         # segundos de invulnerabilidad al cambiar de fase
+# Salud objetivo del jefe por fase (0..1). Útil para saltos de práctica.
+BOSS_PHASE_HEALTH_RATIO = (1.0, 0.66, 0.33)

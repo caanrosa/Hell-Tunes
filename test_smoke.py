@@ -19,8 +19,8 @@ import pygame.surfarray as surfarray  # noqa: E402
 
 from config import (BOMB_DAMAGE, FPS_OPTIONS, HEIGHT,
                     PLAYER_GRAZE_PER_POWER, WIDTH)  # noqa: E402
-from Main import (GAME_OVER, LEVEL_SELECT, OPTIONS, PLAYING, TITLE, VICTORY,
-                  Game)  # noqa: E402
+from Main import (GAME_OVER, LEVEL_SELECT, OPTIONS, PAUSED, PLAYING,
+                  PRACTICE_MENU, TITLE, VICTORY, Game)  # noqa: E402
 
 DT = 1 / 60
 
@@ -259,7 +259,7 @@ def main() -> None:
     step(2)
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
     step(2)
-    assert game.state == 2, "no se entró en pausa"
+    assert game.state == PAUSED, "no se entró en pausa"
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_q))
     step(2)
     assert game.state == TITLE
@@ -306,10 +306,119 @@ def main() -> None:
     step(2)
     assert not game.player.homing
 
+    # ------------------------------------------------------------------
+    # Modo práctica: entrada desde título y pausa, fase, minuto e invuln.
+    # ------------------------------------------------------------------
+    game.return_to_menu()
+    assert game.state == TITLE and not game.practice_mode
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
+    step(2)
+    assert game.state == PRACTICE_MENU, "P no abrió la práctica desde el título"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+    step(2)
+    assert game.state == TITLE
+
+    # Pausa -> práctica (los valores iniciales salen de la partida actual).
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
+    assert game.state == PLAYING
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
+    step(2)
+    assert game.state == PAUSED
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
+    step(2)
+    assert game.state == PRACTICE_MENU, "P no abrió la práctica desde la pausa"
+
+    # Elegir fase 2, minuto 30 s e invulnerabilidad desde el panel.
+    game.practice_menu_index = 0
+    game.practice_phase = 1
+    game.adjust_practice_option(1)
+    assert game.practice_phase == 2, "la fase no subió"
+    game.practice_menu_index = 1
+    game.practice_time = 30.0
+    game.adjust_practice_option(1)
+    assert abs(game.practice_time - 40.0) < 1e-6, "el minuto no avanzó 10 s"
+    game.practice_menu_index = 2
+    game.practice_invulnerable = False
+    game.adjust_practice_option(1)
+    assert game.practice_invulnerable, "la invulnerabilidad no se activó"
+
+    game.practice_menu_index = 3  # EMPEZAR
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    game.handle_events()
+    assert game.state == PLAYING, "no arrancó la práctica"
+    assert game.practice_mode, "la partida no quedó marcada como práctica"
+    assert game.enemy.phase == 2, f"fase de práctica inesperada: {game.enemy.phase}"
+    assert game.player.invulnerable, "la invulnerabilidad no llegó al jugador"
+    # El reloj de prueba es independiente del offset de arranque: se alinea.
+    clock[0] = game.practice_time
+    step(3)
+    assert game.practice_time >= 39.5, "la práctica no arrancó en el minuto elegido"
+
+    # La práctica no suma puntos ni daña al jugador si está invulnerable.
+    game.score = 0
+    game._award(10_000)
+    assert game.score == 0, "la práctica sigue sumando puntos"
+    game.use_bomb()
+    assert game.score == 0, "la bomba puntúa en práctica"
+    lives_before = game.player.lives
+    game.player.invuln = 0.0
+    assert not game.player.take_damage(), "el jugador invulnerable recibió daño"
+    assert game.player.lives == lives_before
+
+    # Atajos en partida: I alterna invulnerabilidad, 1/2/3 cambia la fase y
+    # ] salta 10 s (en práctica, sin depuración activa).
+    game.debug = False
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_i))
+    step(1)
+    assert not game.player.invulnerable
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_i))
+    step(1)
+    assert game.player.invulnerable
+
+    for key, expected in ((pygame.K_1, 1), (pygame.K_2, 2), (pygame.K_3, 3)):
+        game.enemy.bullets.clear()
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=key))
+        step(1)
+        assert game.enemy.phase == expected, f"la tecla {key} no puso la fase {expected}"
+
+    before_time = game.practice_time
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHTBRACKET))
+    game.handle_events()
+    assert game.practice_time >= before_time + 9.0, " ] no saltó 10 s"
+    clock[0] = game.practice_time
+    step(1)
+
+    # F alterna la depuración (F3 queda como alias).
+    game.debug = False
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f))
+    step(1)
+    assert game.debug, "F no activó la depuración"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f))
+    step(1)
+    assert not game.debug
+
+    # Resultado de práctica: no guarda récord ni modifica el mejor.
+    game.practice_mode = True
+    game.score = 12_345
+    best_before = game.best
+    bests_before = dict(game.best_scores)
+    game.finish_run(True)
+    assert game.state == VICTORY
+    assert not game.new_best, "la práctica marcó un récord"
+    assert game.best == best_before, "la práctica cambió el mejor"
+    assert game.best_scores == bests_before, "la práctica tocó la tabla de récords"
+
+    game.return_to_menu()
+    assert game.state == TITLE and not game.practice_mode
+
     game.settings.update(original_settings)
     game.conductor.set_audio_offset(game.settings["audio_offset_ms"] / 1000.0)
     game._save_settings()
-    print("[smoke] OK: análisis, niveles, patrones, fases, victoria, derrota y opciones")
+    print("[smoke] OK: análisis, niveles, práctica, patrones, fases, victoria, "
+          "derrota y opciones")
     pygame.quit()
 
 

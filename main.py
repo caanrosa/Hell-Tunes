@@ -27,10 +27,14 @@ from Player import Player
 from SoundManager import SoundManager
 from songs import discover_songs, open_songs_folder, song_title
 from ui import (draw_hud, draw_level_select, draw_options, draw_pause,
-                draw_results, draw_scrubber, draw_title, folder_button_rect,
+                draw_practice_menu, draw_practice_overlay, draw_results,
+                draw_scrubber, draw_title, folder_button_rect,
                 level_arrow_rects, text)
 
-TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS, LEVEL_SELECT = range(7)
+TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS, LEVEL_SELECT, PRACTICE_MENU = range(8)
+
+# Filas del menú de práctica (debe coincidir con ui.draw_practice_menu).
+PRACTICE_ROWS = ("phase", "time", "invulnerable", "start", "back")
 
 # Orden de las filas de opciones (debe coincidir con ui.draw_options).
 OPTION_KEYS = ("music_volume", "sfx_volume", "fps", "fullscreen",
@@ -86,6 +90,18 @@ class Game:
         self.best_scores = self._load_bests()
         self._set_current_best()
         self.debug = False
+        # Modo práctica: no guarda récords y permite saltar fase/minuto.
+        self.practice_mode = False
+        self.practice_phase = 1
+        self.practice_time = 0.0
+        self.practice_invulnerable = True
+        self.practice_menu_index = 0
+        self.practice_return = TITLE
+        # Auto-repetición al mantener 1/2/3/4 (debug) o [ ] (minuto).
+        self._scrub_hold_key: int | None = None
+        self._scrub_hold_timer = 0.0
+        self._minute_hold_dir = 0
+        self._minute_hold_timer = 0.0
         self.elapsed = 0.0
         self.shake = 0.0
         self.flash = 0.0
@@ -103,9 +119,10 @@ class Game:
         self.enemy: Enemy | None = None
         self.new_run(start_state=TITLE)
         self.sound.play_music(self.song_path)
-        print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F3")
-        print("[juego] ENTER en el título abre la lista de niveles")
-        print("[juego] debug (F3): 1/2 ±1 beat, 3/4 ±5 s, L reanudar")
+        print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F11")
+        print("[juego] ENTER en el título abre la lista de niveles; P abre práctica")
+        print("[juego] F depuración: 1/2 ±1 beat, 3/4 ±5 s (mantén), L reanudar")
+        print("[juego] práctica: 1/2/3 fase, [ ] ±10 s, I invulnerable")
 
     # ------------------------------------------------------------------
     # Persistencia y partida
@@ -244,12 +261,130 @@ class Game:
             self.set_display_mode(not self.settings["fullscreen"])
         self._save_settings()
 
+    # ------------------------------------------------------------------
+    # Modo práctica
+    # ------------------------------------------------------------------
+    def _duration(self) -> float:
+        return max(0.0, float(self.analysis.duration))
+
+    def open_practice_menu(self, return_state: int) -> None:
+        """Abre el panel de práctica desde el título o desde la pausa.
+
+        Si se entra desde la pausa, los valores iniciales son la fase y el
+        minuto que se están jugando. Desde el título se empieza en 0.
+        """
+        self.practice_return = return_state
+        self.practice_menu_index = 0
+        if return_state == PAUSED and self.conductor is not None:
+            self.practice_time = self.conductor.state.time % max(self._duration(), 0.001)
+            self.practice_phase = self.enemy.phase if self.enemy is not None else 1
+            self.practice_invulnerable = (
+                bool(self.player.invulnerable) if self.player is not None else True)
+            self.sound.pause_music(True)
+        elif not self.practice_mode:
+            self.practice_time = 0.0
+            self.practice_phase = 1
+            self.practice_invulnerable = True
+        self.state = PRACTICE_MENU
+
+    def close_practice_menu(self) -> None:
+        self.state = self.practice_return
+        if self.state == PAUSED and self.conductor is not None:
+            # Si se abrió desde pausa, la música sigue detenida.
+            self.sound.pause_music(True)
+        elif self.state == TITLE:
+            self.sound.pause_music(False)
+            self.sound.play_music(self.song_path)
+
+    def adjust_practice_option(self, direction: int) -> None:
+        row = PRACTICE_ROWS[self.practice_menu_index]
+        duration = self._duration()
+        if row == "phase":
+            self.practice_phase = max(1, min(3, self.practice_phase + direction))
+        elif row == "time":
+            step = 10.0 * direction
+            self.practice_time = max(0.0, min(max(duration - 1.0, 0.0),
+                                               self.practice_time + step))
+        elif row == "invulnerable":
+            self.practice_invulnerable = not self.practice_invulnerable
+
+    def activate_practice_option(self) -> None:
+        row = PRACTICE_ROWS[self.practice_menu_index]
+        if row == "start":
+            self.start_practice()
+        elif row == "back":
+            self.close_practice_menu()
+
+    def start_practice(self) -> None:
+        """Inicia una sesión de práctica sin tocar récords ni puntuación."""
+        if not self.level_paths:
+            self.new_run()
+            return
+        # Si se eligió otro nivel en el carrusel, se carga antes de empezar.
+        path = self.level_paths[self.level_index]
+        if path != self.song_path:
+            self._show_loading()
+            try:
+                analysis = get_analysis(path)
+            except Exception as exc:
+                print(f"[práctica] No se pudo analizar {path}: {exc}")
+                return
+            self.analysis = analysis
+            self.conductor = Conductor(analysis)
+            self.conductor.set_audio_offset(self.settings["audio_offset_ms"] / 1000.0)
+            self.song_path = path
+            self.song_title = song_title(path)
+            self._set_current_best()
+
+        self.practice_mode = True
+        start_time = max(0.0, min(self._duration() - 0.5, self.practice_time))
+        self.sound.stop_music()
+        self.new_run(start_state=PLAYING, start_time=start_time)
+        if self.player is not None:
+            self.player.invulnerable = self.practice_invulnerable
+        self.apply_practice_phase(self.practice_phase)
+
+    def exit_practice(self) -> None:
+        self.practice_mode = False
+        if self.player is not None:
+            self.player.invulnerable = False
+
+    def apply_practice_phase(self, phase: int) -> None:
+        if self.enemy is None:
+            return
+        self.enemy.set_phase(phase)
+        self.practice_phase = self.enemy.phase
+
+    def toggle_invulnerable(self) -> None:
+        self.practice_invulnerable = not self.practice_invulnerable
+        if self.player is not None:
+            self.player.invulnerable = self.practice_invulnerable
+
+    def seek_practice(self, seconds: float) -> None:
+        """Salta a un minuto concreto y reanuda la música desde ahí."""
+        if not self.practice_mode:
+            return
+        target = max(0.0, min(self._duration() - 0.5, float(seconds)))
+        self.conductor.seek(target)
+        self.resume_scrub()
+        self.practice_time = target
+        if self.enemy is not None:
+            self.enemy.clear_bullets()
+            self.enemy._last_beat = -1
+
+    def _award(self, points: int) -> None:
+        """Suma puntos solo si la partida es normal (práctica no puntúa)."""
+        if not self.practice_mode:
+            self.score += points
+
     def return_to_menu(self) -> None:
+        self.exit_practice()
         self.sound.pause_music(False)
         self.new_run(start_state=TITLE)
         self.sound.play_music(self.song_path)
 
     def return_to_levels(self) -> None:
+        self.exit_practice()
         self.sound.pause_music(False)
         self.new_run(start_state=LEVEL_SELECT)
         self.sound.play_music(self.song_path)
@@ -314,32 +449,48 @@ class Game:
             self.song_title = song_title(path)
             self._set_current_best()
         self.sound.stop_music()
+        self.exit_practice()
         self.new_run(start_state=PLAYING)
 
     # ------------------------------------------------------------------
-    # Scrubber de depuración (F3)
+    # Scrubber de depuración (F / F3)
     # ------------------------------------------------------------------
     def scrub(self, delta: float) -> None:
         """Salta en la canción y limpia las balas para ver solo el nuevo patrón."""
         if self.state == PAUSED:
             self.state = PLAYING
+        was_scrubbing = self.conductor.scrubbing
         self.conductor.scrub(delta)
-        # Detenemos la pista mientras se recorre: pause()/set_pos() pueden
-        # bloquearse con algunos backends de audio (y en pruebas headless).
-        self.sound.stop_music()
-        self.enemy.clear_bullets()
-        self.enemy._last_beat = -1
+        # Detenemos la pista una sola vez al entrar en scrub. Repetir
+        # stop_music() en cada repetición automática sería innecesario.
+        if not was_scrubbing:
+            self.sound.stop_music()
+        if self.enemy is not None:
+            self.enemy.clear_bullets()
+            self.enemy._last_beat = -1
 
     def resume_scrub(self) -> None:
         """Vuelve a sincronizar el reloj musical con la reproducción."""
         position = self.conductor.resume()
+        # La música arranca en ``position``, pero get_pos() empieza en 0:
+        # el offset mantiene el tiempo musical en el minuto correcto.
+        self.conductor.set_start_offset(position)
         self.sound.play_music(self.song_path, start=position)
+
+    def restart_run(self) -> None:
+        """Reinicia respetando el minuto/fase si estamos en práctica."""
+        if self.practice_mode:
+            self.sound.stop_music()
+            self.new_run(start_state=PLAYING, start_time=self.practice_time)
+            self.apply_practice_phase(self.practice_phase)
+        else:
+            self.new_run()
 
     @property
     def difficulty_name(self) -> str:
         return DIFFICULTY_ORDER[self.difficulty_index]
 
-    def new_run(self, start_state: int = PLAYING) -> None:
+    def new_run(self, start_state: int = PLAYING, start_time: float = 0.0) -> None:
         cfg = DIFFICULTIES[self.difficulty_name]
         self.particles.clear()
         self.conductor.reset()
@@ -364,10 +515,14 @@ class Game:
         self.shake = 0.0
         self.flash = 0.0
         self.state = start_state
+        if self.practice_mode:
+            self.player.invulnerable = self.practice_invulnerable
         if start_state == PLAYING:
             # Primero se reinicia la canción y después el reloj musical.
-            self.sound.play_music(self.song_path)
+            start_time = max(0.0, min(self._duration() - 0.5, float(start_time)))
             self.conductor.reset()
+            self.conductor.set_start_offset(start_time)
+            self.sound.play_music(self.song_path, start=start_time)
 
     @staticmethod
     def _boss_size():
@@ -376,20 +531,69 @@ class Game:
 
     def finish_run(self, victory: bool) -> None:
         if victory:
-            bonus = 20_000 + self.player.lives * 5_000
-            self.score += bonus
+            if not self.practice_mode:
+                self._award(20_000 + self.player.lives * 5_000)
             self.state = VICTORY
         else:
             self.state = GAME_OVER
-        self.new_best = self.score > self.best
+        # La práctica no compite con los récords normales.
+        self.new_best = (not self.practice_mode and self.score > self.best)
         if self.new_best:
             self.best = self.score
-            self.best_scores[os.path.basename(self.song_path)] = self.best
+            self.best_scores[os.path.basename(self.song_path)] = self.score
             self._save_bests(self.best_scores)
 
     # ------------------------------------------------------------------
     # Eventos
     # ------------------------------------------------------------------
+    def _scrub_spec(self, key: int) -> tuple[bool, float]:
+        """Devuelve (hacia_atrás, segundos) para una tecla de scrub."""
+        if key in (pygame.K_1, pygame.K_2,
+                   pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+            step = 60.0 / max(self.analysis.bpm, 1.0)
+        else:
+            step = 5.0
+        backwards = key in (pygame.K_1, pygame.K_3, pygame.K_LEFTBRACKET)
+        return backwards, step
+
+    def _begin_scrub_hold(self, key: int) -> None:
+        backwards, step = self._scrub_spec(key)
+        self.scrub(-step if backwards else step)
+        self._scrub_hold_key = key
+        self._scrub_hold_timer = 0.35
+
+    def _update_holds(self, dt: float) -> None:
+        """Auto-repetición al mantener las teclas de scrub o de minuto."""
+        if self.state not in (PLAYING, PAUSED):
+            self._scrub_hold_key = None
+            self._minute_hold_dir = 0
+            return
+        keys = pygame.key.get_pressed()
+
+        if self._scrub_hold_key is not None:
+            if not keys[self._scrub_hold_key]:
+                self._scrub_hold_key = None
+            else:
+                self._scrub_hold_timer -= dt
+                if self._scrub_hold_timer <= 0.0:
+                    self._scrub_hold_timer += 0.075
+                    backwards, step = self._scrub_spec(self._scrub_hold_key)
+                    self.scrub(-step if backwards else step)
+
+        if self._minute_hold_dir and self.practice_mode:
+            hold_key = (pygame.K_RIGHTBRACKET if self._minute_hold_dir > 0
+                        else pygame.K_LEFTBRACKET)
+            if not keys[hold_key]:
+                self._minute_hold_dir = 0
+            else:
+                self._minute_hold_timer -= dt
+                if self._minute_hold_timer <= 0.0:
+                    self._minute_hold_timer += 0.14
+                    self.seek_practice(self.conductor.state.time
+                                       + 10.0 * self._minute_hold_dir)
+        else:
+            self._minute_hold_dir = 0
+
     def handle_events(self) -> None:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -411,26 +615,38 @@ class Game:
                 continue
             key = event.key
 
-            # Teclas globales.
-            if key == pygame.K_F3:
+            # Teclas globales. F es depuración; F11, pantalla completa.
+            if key in (pygame.K_f, pygame.K_F3):
                 self.debug = not self.debug
+                if not self.debug:
+                    self._scrub_hold_key = None
             if key == pygame.K_m:
                 self.sound.toggle_mute()
-            if key == pygame.K_f and self.state != OPTIONS:
+            if key == pygame.K_F11:
                 self.set_display_mode(not self.fullscreen)
 
-            # Scrubber: teclas numéricas (no dependen del layout del teclado).
-            # 1/2 = ±1 beat, 3/4 = ±5 s. Los corchetes siguen como alias.
+            # Práctica: fase, minuto e invulnerabilidad en plena partida.
+            if self.practice_mode and self.state in (PLAYING, PAUSED):
+                if key == pygame.K_i:
+                    self.toggle_invulnerable()
+                    continue
+                if key in (pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+                    direction = 1 if key == pygame.K_RIGHTBRACKET else -1
+                    self.seek_practice(self.conductor.state.time + 10.0 * direction)
+                    self._minute_hold_dir = direction
+                    self._minute_hold_timer = 0.35
+                    continue
+                if not self.debug and key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                    phase = {pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3}[key]
+                    self.apply_practice_phase(phase)
+                    continue
+
+            # Scrubber: 1/2 = ±1 beat, 3/4 = ±5 s. Los corchetes son alias
+            # (salvo en práctica, donde ya se usan para ±10 s).
             if self.debug and self.state in (PLAYING, PAUSED):
                 if key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4,
                            pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
-                    if key in (pygame.K_1, pygame.K_2,
-                               pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
-                        step = 60.0 / max(self.analysis.bpm, 1.0)
-                    else:
-                        step = 5.0
-                    backwards = key in (pygame.K_1, pygame.K_3, pygame.K_LEFTBRACKET)
-                    self.scrub(-step if backwards else step)
+                    self._begin_scrub_hold(key)
                     continue
                 if key in (pygame.K_l, pygame.K_0) and self.conductor.scrubbing:
                     self.resume_scrub()
@@ -454,6 +670,22 @@ class Game:
                 elif key in (pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_SPACE):
                     self.close_options()
 
+            elif self.state == PRACTICE_MENU:
+                if key == pygame.K_UP:
+                    self.practice_menu_index = ((self.practice_menu_index - 1)
+                                                % len(PRACTICE_ROWS))
+                elif key == pygame.K_DOWN:
+                    self.practice_menu_index = ((self.practice_menu_index + 1)
+                                                % len(PRACTICE_ROWS))
+                elif key == pygame.K_LEFT:
+                    self.adjust_practice_option(-1)
+                elif key == pygame.K_RIGHT:
+                    self.adjust_practice_option(1)
+                elif key in (pygame.K_RETURN, pygame.K_SPACE):
+                    self.activate_practice_option()
+                elif key == pygame.K_ESCAPE:
+                    self.close_practice_menu()
+
             elif self.state == TITLE:
                 if key == pygame.K_LEFT:
                     self.difficulty_index = (self.difficulty_index - 1) % len(DIFFICULTY_ORDER)
@@ -461,6 +693,8 @@ class Game:
                     self.difficulty_index = (self.difficulty_index + 1) % len(DIFFICULTY_ORDER)
                 elif key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_z):
                     self.open_level_select()
+                elif key == pygame.K_p:
+                    self.open_practice_menu(TITLE)
                 elif key == pygame.K_o:
                     self.open_options(TITLE)
                 elif key == pygame.K_ESCAPE:
@@ -477,6 +711,8 @@ class Game:
                     self.change_difficulty(1)
                 elif key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_z):
                     self.start_selected_level()
+                elif key == pygame.K_p:
+                    self.open_practice_menu(LEVEL_SELECT)
                 elif key == pygame.K_o:
                     self.open_options(LEVEL_SELECT)
                 elif key == pygame.K_r:
@@ -495,11 +731,13 @@ class Game:
                     self.open_options(PAUSED)
 
             elif self.state == PAUSED:
-                if key in (pygame.K_p, pygame.K_ESCAPE):
+                if key in (pygame.K_ESCAPE, pygame.K_RETURN):
                     self.state = PLAYING
                     self.sound.pause_music(False)
+                elif key == pygame.K_p:
+                    self.open_practice_menu(PAUSED)
                 elif key == pygame.K_r:
-                    self.new_run()
+                    self.restart_run()
                 elif key == pygame.K_o:
                     self.open_options(PAUSED)
                 elif key == pygame.K_q:
@@ -507,7 +745,7 @@ class Game:
 
             elif self.state in (GAME_OVER, VICTORY):
                 if key in (pygame.K_r, pygame.K_RETURN, pygame.K_SPACE):
-                    self.new_run()
+                    self.restart_run()
                 elif key == pygame.K_ESCAPE:
                     self.return_to_levels()
 
@@ -518,6 +756,7 @@ class Game:
         self.elapsed += dt
         self.shake = max(0.0, self.shake - dt * 34)
         self.flash = max(0.0, self.flash - dt * 2.2)
+        self._update_holds(dt)
 
         for star in self.stars:
             star["y"] += star["speed"] * (1 + self.conductor.state.intensity * 1.8) * dt
@@ -527,6 +766,14 @@ class Game:
 
         # El conductor corre también en el menú: el fondo late con la canción.
         music = self.conductor.update(dt)
+
+        if self.practice_mode:
+            # Mantener sincronizados los valores que ofrece el menú de pausa.
+            self.practice_time = music.time % max(music.duration, 0.001)
+            if self.player is not None:
+                self.player.invulnerable = self.practice_invulnerable
+            if self.enemy is not None:
+                self.practice_phase = self.enemy.phase
 
         if self.state != PLAYING:
             self.particles.update(dt)
@@ -591,7 +838,7 @@ class Game:
                 dealt = enemy.take_damage(bullet.damage)
                 if dealt:
                     bullet.dead = True
-                    self.score += int(14 * self.combo)
+                    self._award(int(14 * self.combo))
                     self.combo = min(4.0, self.combo + 0.018)
                     self.max_combo = max(self.max_combo, self.combo)
                     self.combo_timer = 1.8
@@ -599,7 +846,7 @@ class Game:
                     self.sound.play("enemy_hit")
 
         if enemy.phase != prev_phase:
-            self.score += int(5_000 * self.combo)
+            self._award(int(5_000 * self.combo))
             self.shake = 16
             self.flash = 0.55
 
@@ -620,7 +867,7 @@ class Game:
             elif not bullet.grazed and distance < graze_radius + bullet.radius:
                 bullet.grazed = True
                 player.add_graze()
-                self.score += 70
+                self._award(70)
                 if self.particles is not None:
                     self.particles.burst(player.centerx, player.centery, (255, 255, 255),
                                          2, 45, 0.25, 2, glow=False)
@@ -631,7 +878,7 @@ class Game:
     def use_bomb(self) -> None:
         cleared = self.enemy.clear_bullets()
         dealt = self.enemy.take_damage(BOMB_DAMAGE) if BOMB_DAMAGE > 0 else 0
-        self.score += cleared * 8 + int(dealt * 12)
+        self._award(cleared * 8 + int(dealt * 12))
         self.player.invuln = max(self.player.invuln, 1.4)
         self.particles.ring(self.player.centerx, self.player.centery, WHITE, 52, 480)
         self.particles.burst(self.player.centerx, self.player.centery, (120, 220, 255),
@@ -695,16 +942,32 @@ class Game:
             )
         elif self.state == OPTIONS:
             draw_options(self.frame, self.settings, self.options_index, self.sound.muted)
+        elif self.state == PRACTICE_MENU:
+            draw_practice_menu(
+                self.frame,
+                song=self.song_title,
+                phase=self.practice_phase,
+                time=self.practice_time,
+                duration=self._duration(),
+                invulnerable=self.practice_invulnerable,
+                index=self.practice_menu_index,
+                difficulty=self.difficulty_name,
+            )
         else:
             draw_hud(self.frame, score=self.score, combo=self.combo,
                      lives=self.player.lives, max_lives=self.player.max_lives,
                      graze=self.player.graze,
                      bomb_ready=self.player.bomb_cooldown <= 0,
                      boss=self.enemy, music=music, difficulty=self.difficulty_name,
-                     debug=self.debug, fps=fps,
+                     debug=self.debug, fps=fps, practice=self.practice_mode,
+                     invulnerable=self.player.invulnerable,
                      homing=(self.player.homing if self.difficulty_name == "FÁCIL" else None))
+            if self.practice_mode and self.state in (PLAYING, PAUSED):
+                draw_practice_overlay(self.frame, music=music,
+                                      phase=self.enemy.phase,
+                                      invulnerable=self.player.invulnerable)
             if self.state == PAUSED:
-                draw_pause(self.frame)
+                draw_pause(self.frame, practice=self.practice_mode)
             elif self.state in (GAME_OVER, VICTORY):
                 damage = max(0, self.enemy.max_health - max(0, self.enemy.health))
                 draw_results(
@@ -722,6 +985,7 @@ class Game:
                     phases=self.enemy.phase,
                     damage=damage,
                     boss_max_hp=self.enemy.max_health,
+                    practice=self.practice_mode,
                 )
             if self.debug:
                 draw_scrubber(self.frame, music, self.conductor.scrubbing)

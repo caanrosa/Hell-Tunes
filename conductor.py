@@ -62,6 +62,9 @@ class Conductor:
         self._last_half = -1
         self._intensity = 0.0
         self._scrub_time: float | None = None  # None = reloj normal de la canción
+        # Cuando la música arranca desde un minuto concreto, get_pos() vuelve
+        # a 0. Este offset mantiene el tiempo musical en la posición real.
+        self._start_offset = 0.0
         # Seguimiento de onsets para los acentos (micro-ráfagas en los golpes).
         self._last_onset_pos: float | None = None
         self._last_accent_time = -1.0
@@ -103,7 +106,18 @@ class Conductor:
         self._started = False
         self._intensity = 0.0
         self._scrub_time = None
+        self._start_offset = 0.0
         self.start()
+
+    def set_start_offset(self, seconds: float) -> None:
+        """Fija el minuto del archivo desde el que arrancó la reproducción.
+
+        Se usa después de ``reset()`` y antes de ``play_music(start=...)``.
+        En el primer bucle se suma a ``get_pos()``; cuando la canción vuelve
+        a empezar desde cero, el offset se descarta automáticamente.
+        """
+        duration = max(self.analysis.duration, 0.001)
+        self._start_offset = max(0.0, min(duration, float(seconds)))
 
     @property
     def scrubbing(self) -> bool:
@@ -151,10 +165,12 @@ class Conductor:
             pos = pos_ms / 1000.0
             if pos + 0.75 < self._last_pos:  # la canción volvió a empezar
                 self._loops += 1
+                self._start_offset = 0.0
             self._last_pos = pos
-            return self._loops * self.analysis.duration + pos
-        # Si no hay mixer (o no se pudo reproducir), avanzamos por tiempo real.
-        return max(0.0, time.perf_counter() - self._start_perf)
+            return self._start_offset + self._loops * self.analysis.duration + pos
+        # Si no hay mixer (o no se pudo reproducir), avanzamos por tiempo real,
+        # también desde el minuto elegido.
+        return self._start_offset + max(0.0, time.perf_counter() - self._start_perf)
 
     def _beat_index_at(self, local_time: float) -> int:
         beats = self.analysis.beat_times

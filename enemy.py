@@ -16,7 +16,8 @@ from collections import deque
 import pygame
 
 from Bullet import Bullet
-from config import BOSS_IMAGE, BOSS_PHASE_HP, BOSS_TRANSITION, MAGENTA, PHASE_COLORS, RED, WHITE
+from config import (BOSS_IMAGE, BOSS_PHASE_HEALTH_RATIO, BOSS_PHASE_HP,
+                    BOSS_TRANSITION, MAGENTA, PHASE_COLORS, RED, WHITE)
 from patterns import (SETPIECE_KINDS, RingAttack, fire_accent, fire_setpiece,
                       pick_attacks, song_seed)
 
@@ -132,6 +133,28 @@ class Enemy:
     # ------------------------------------------------------------------
     # Fases
     # ------------------------------------------------------------------
+    def set_phase(self, phase: int) -> None:
+        """Coloca al jefe en la fase pedida (1..3) para practicar.
+
+        Se ajusta también la vida al umbral de esa fase para que el siguiente
+        disparo no rebote automáticamente a otra. No se usa en partida normal.
+        """
+        phase = max(1, min(3, int(phase)))
+        self.phase = phase
+        ratio = BOSS_PHASE_HEALTH_RATIO[phase - 1]
+        self.health = max(1, int(self.max_health * ratio))
+        self.dead = False
+        self.transition = 0.0
+        self.hit_flash = 0.0
+        self.flash = 0.0
+        self._last_beat = -1
+        self._last_tier = 0
+        self._accent_timer = 0.0
+        self._setpiece_timer = 0.0
+        self._setpiece_kind = None
+        self._setpiece_cooldown = max(self._setpiece_cooldown, 2.0)
+        self.clear_bullets()
+
     def _check_phase(self) -> None:
         ratio = self.health / self.max_health
         new_phase = 3 if ratio <= BOSS_PHASE_HP[1] else 2 if ratio <= BOSS_PHASE_HP[0] else 1

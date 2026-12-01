@@ -33,6 +33,9 @@ class Player:
         self.max_lives = lives
         self.alive = True
         self.invuln = 0.0
+        # El modo práctica puede activar invulnerabilidad total (no es un
+        # simple escudo temporal: ``take_damage`` siempre devuelve False).
+        self.invulnerable = False
         self.cooldown = 0.0
         self.bomb_cooldown = 0.0
         self.bomb_requested = False
@@ -110,7 +113,7 @@ class Player:
 
     def take_damage(self) -> bool:
         """Devuelve True si la bala causó daño real."""
-        if self.invuln > 0 or not self.alive:
+        if self.invulnerable or self.invuln > 0 or not self.alive:
             return False
         self.lives -= 1
         self.invuln = PLAYER_INVULNERABLE
@@ -149,7 +152,13 @@ class Player:
                             [(cx - w * 0.30, cy + h * 0.34), (cx - w * 0.16, cy + h * 0.18),
                              (cx - w * 0.16, cy + h * 0.44)])
 
-        if self.invuln > 0:
+        if self.invulnerable:
+            pulse = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() * 0.006)
+            pygame.draw.circle(screen, GREEN, (int(cx), int(cy)),
+                               int(self.size * 1.05 + pulse * 4), 2)
+            pygame.draw.circle(screen, (60, 120, 90), (int(cx), int(cy)),
+                               int(self.size * 0.78), 1)
+        elif self.invuln > 0:
             pygame.draw.circle(screen, GREEN, (int(cx), int(cy)), int(self.size * 0.85), 2)
         if self.focused:
             pygame.draw.circle(screen, (180, 255, 220), (int(cx), int(cy)), 14, 1)
