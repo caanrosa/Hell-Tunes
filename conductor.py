@@ -37,6 +37,8 @@ class MusicState:
     bass: float = 0.5
     mid: float = 0.5
     high: float = 0.5
+    # True si en este frame la reproducción cruzó un onset real.
+    accent: bool = False
 
 
 class Conductor:
@@ -53,6 +55,9 @@ class Conductor:
         self._last_half = -1
         self._intensity = 0.0
         self._scrub_time: float | None = None  # None = reloj normal de la canción
+        # Seguimiento de onsets para los acentos (micro-ráfagas en los golpes).
+        self._last_onset_pos: float | None = None
+        self._last_accent_time = -1.0
         bass, mid, high = analysis.sample_bands(0.0)
         self.state = MusicState(0.0, analysis.duration, analysis.bpm, 0.5, 0.0,
                                 False, False, False, -1, 0, 0.0, 0, "INTRO",
@@ -69,6 +74,8 @@ class Conductor:
         self._loops = 0
         self._last_beat_index = -1
         self._last_half = -1
+        self._last_onset_pos = None
+        self._last_accent_time = -1.0
 
     def reset(self) -> None:
         self._started = False
@@ -89,6 +96,8 @@ class Conductor:
         target = self._beat_index_at(self._scrub_time % duration)
         self._last_beat_index = target - 1 if target > 0 else 1
         self._last_half = -1
+        self._last_onset_pos = None
+        self._last_accent_time = -1.0
         return self._scrub_time
 
     def scrub(self, delta: float) -> float:
@@ -105,6 +114,8 @@ class Conductor:
         self._last_pos = -1.0  # evita contar el salto como un bucle
         self._last_beat_index = -1
         self._last_half = -1
+        self._last_onset_pos = None
+        self._last_accent_time = -1.0
         return position
 
     def _music_clock(self) -> float:
@@ -132,6 +143,27 @@ class Conductor:
                      else self._time_fn() if self._time_fn else self._music_clock())
         duration = max(self.analysis.duration, 0.001)
         local_time = song_time % duration
+
+        # Acento: la reproducción cruzó al menos un onset real desde el frame
+        # anterior. El cooldown evita ráfagas cuando los onsets están muy
+        # juntos; el jefe decide después si tiene intensidad suficiente.
+        accent = False
+        onsets = self.analysis.onset_times
+        if len(onsets):
+            prev = self._last_onset_pos
+            if prev is None or local_time < prev:
+                # Primera actualización o salto atrás (bucle/scrub): no
+                # disparamos una ráfaga por todos los onsets saltados.
+                self._last_onset_pos = local_time
+                if prev is not None and local_time < prev:
+                    self._last_accent_time = -1.0
+            else:
+                lo = bisect.bisect_right(onsets, prev)
+                hi = bisect.bisect_right(onsets, local_time)
+                if hi > lo and local_time - self._last_accent_time >= 0.22:
+                    accent = True
+                    self._last_accent_time = local_time
+                self._last_onset_pos = local_time
 
         energy, target = self.analysis.sample(local_time)
         bass, mid, high = self.analysis.sample_bands(local_time)
@@ -185,5 +217,6 @@ class Conductor:
             bass=bass,
             mid=mid,
             high=high,
+            accent=accent,
         )
         return self.state

@@ -88,6 +88,7 @@ def main() -> None:
     assert max_enemy_bullets > 20, "el jefe no disparó patrones"
     assert game.enemy.health < game.enemy.max_health * 0.8, "el jugador no hizo daño suficiente"
     assert game.conductor.state.beat_index > 50, "no se detectaron beats"
+    assert game.enemy.accent_count > 0, "los onsets no dispararon acentos"
 
     # Tempo: la corrección de octavas debe rescatar canciones lentas a 43 BPM.
     from audio_analysis import _normalize_bpm

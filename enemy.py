@@ -17,7 +17,7 @@ import pygame
 
 from Bullet import Bullet
 from config import BOSS_IMAGE, BOSS_PHASE_HP, BOSS_TRANSITION, MAGENTA, PHASE_COLORS, RED, WHITE
-from patterns import RingAttack, pick_attacks
+from patterns import RingAttack, fire_accent, pick_attacks
 
 MAX_BULLETS = 1100
 
@@ -66,6 +66,7 @@ class Enemy:
         self.dead = False
         self._last_beat = -1
         self._last_tier = 0
+        self.accent_count = 0
 
         try:
             self.image = pygame.image.load(BOSS_IMAGE).convert_alpha()
@@ -173,6 +174,17 @@ class Enemy:
                 # último patrón real y permitir que se repita.
                 RingAttack(self, music_state).fire(0.0)
             self._last_tier = music_state.tier
+
+            # Acento musical: micro-ráfaga en el golpe real, no en el beat.
+            if (music_state.accent and self.transition <= 0
+                    and music_state.intensity >= 0.28
+                    and len(self.bullets) < MAX_BULLETS * 0.85):
+                fire_accent(self, music_state)
+                self.accent_count += 1
+                if self.particles is not None:
+                    self.particles.burst(self.rect.centerx, self.rect.centery,
+                                         PHASE_COLORS[self.phase - 1],
+                                         3, 90, 0.22, 2.5)
 
         bounds = (-40, -40, screen_width + 40, screen_height + 40)
         for bullet in self.bullets:

@@ -524,6 +524,36 @@ def dominant_band(state) -> str:
     return "mid"
 
 
+def fire_accent(boss, state) -> None:
+    """Micro-ráfaga que cae exactamente en un onset real de la canción.
+
+    No es un patrón completo: son 2-4 balas y el jefe solo la usa cuando la
+    intensidad musical es suficiente. Sirve para que los golpes fuertes se
+    noten aunque el patrón grande siga su propio compás.
+    """
+    band = dominant_band(state)
+    aim = _aim(boss)
+    power = 0.55 + 0.75 * state.intensity
+    speed = boss.bullet_speed_mult * power
+    if band == "bass":
+        n = 3
+        for i in range(n):
+            angle = aim + (i - (n - 1) / 2) * 0.17
+            boss.spawn(angle, 175 * speed, color=RED, radius=5, style="dart")
+    elif band == "high":
+        n = 2 + int(state.intensity * 2)
+        for i in range(n):
+            angle = aim + (i - (n - 1) / 2) * 0.13
+            boss.spawn(angle, 245 * speed, color=CYAN, radius=4, style="dart")
+    else:
+        n = 4
+        for i in range(n):
+            angle = DOWN + (i / (n - 1) - 0.5) * 0.9
+            boss.spawn(angle, 165 * speed, color=MAGENTA, radius=4,
+                       wave_amp=16, wave_freq=3.0)
+    boss.shoot_sound()
+
+
 def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
     """Elige patrones con sesgo por banda y sin repetir los recientes."""
     rng = rng or random

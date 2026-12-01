@@ -70,7 +70,9 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
 
 2. conductor.py sigue la reproducción real (pygame.mixer.music.get_pos(),
    con reloj de respaldo) y entrega en cada frame: beat, downbeat, energía,
-   intensidad 0..1, sección de la canción y un "tier" de 0 a 3.
+   intensidad 0..1, sección de la canción y un "tier" de 0 a 3. También avisa
+   con ``accent`` cuando la reproducción cruza un onset real, con un pequeño
+   cooldown para no saturar.
 
    Además se calculan tres bandas espectrales (graves 30-250 Hz, medios
    250-2000 Hz y agudos 2000-9000 Hz), equilibradas entre sí, que llegan al
@@ -86,6 +88,10 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    Además, cada canción tiene una "firma" estable: dos patrones del tier
    actual reciben más peso, así que cada tema desarrolla motivos
    reconocibles sin necesidad de niveles escritos a mano.
+   Además, cuando la intensidad supera el 28 %, cada acento por onset lanza
+   una micro-ráfaga de 2-4 balas (abanico grave, dardos agudos u orbes
+   medios), para que los golpes fuertes de la canción se noten incluso entre
+   los beats del patrón grande.
    En las partes tranquilas hay un patrón por compás (anillos lentos,
    abanicos, olas, anillo roto); al crecer la intensidad aparecen espirales,
    flores, cruces, molinetes y lluvia lateral; en el clímax entran barreras,
