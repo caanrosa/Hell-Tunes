@@ -132,6 +132,8 @@ def main() -> None:
     game.enemy.take_damage(10**6)
     step(180, 30)
     assert game.state == VICTORY, f"no se llegó a victoria: {game.state}"
+    assert game.run_time > 0, "no se registró el tiempo de partida"
+    assert game.max_combo >= 1.0, "combo máximo inválido"
 
     # Reinicio y derrota.
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_r))

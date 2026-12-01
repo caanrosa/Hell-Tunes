@@ -124,25 +124,59 @@ def draw_options(screen: pygame.Surface, settings: dict, index: int, muted: bool
          w // 2, box.bottom - 40, 18, (180, 185, 220), "center")
 
 
-def draw_game_over(screen: pygame.Surface, score: int, graze: int, best: int) -> None:
-    panel(screen, "GAME OVER", [
-        f"PUNTUACIÓN  {score:,}",
-        f"ROCES (graze)  {graze}",
-        f"MEJOR  {best:,}",
-        "",
-        "R o ENTER para volver a intentarlo",
-    ], RED)
+def draw_results(screen: pygame.Surface, *, victory: bool, song: str,
+                 difficulty: str, score: int, best: int, new_best: bool,
+                 run_time: float, graze: int, hits: int, max_combo: float,
+                 phases: int, damage: int, boss_max_hp: int) -> None:
+    """Resumen de la partida con datos útiles para ajustar el balance."""
+    w, h = screen.get_size()
+    overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+    overlay.fill((4, 3, 14, 215))
+    screen.blit(overlay, (0, 0))
 
+    box_w, box_h = min(820, w - 80), min(620, h - 80)
+    box = pygame.Rect((w - box_w) // 2, (h - box_h) // 2, box_w, box_h)
+    accent = YELLOW if victory else RED
+    title = "¡JEFE DERROTADO!" if victory else "GAME OVER"
+    pygame.draw.rect(screen, (16, 12, 34), box, border_radius=14)
+    pygame.draw.rect(screen, accent, box, 2, border_radius=14)
 
-def draw_victory(screen: pygame.Surface, score: int, graze: int, best: int) -> None:
-    panel(screen, "¡JEFE DERROTADO!", [
-        "La música y tus reflejos estuvieron a la altura",
-        f"PUNTUACIÓN FINAL  {score:,}",
-        f"ROCES (graze)  {graze}",
-        f"MEJOR  {best:,}",
-        "",
-        "R o ENTER para tocar otra vez",
-    ], YELLOW)
+    text(screen, title, w // 2, box.top + 34, 44, accent, "center", True)
+    text(screen, song, w // 2, box.top + 92, 22, WHITE, "center")
+    text(screen, f"{difficulty}   ·   FASE {phases}/3",
+         w // 2, box.top + 124, 18, (180, 185, 220), "center")
+    pygame.draw.line(screen, accent, (box.left + 45, box.top + 160),
+                     (box.right - 45, box.top + 160), 1)
+
+    left_x = box.left + 74
+    right_x = box.left + box_w // 2 + 26
+    dps = damage / max(run_time, 0.1)
+    left = [
+        ("TIEMPO", _clock(run_time)),
+        ("DAÑO AL JEFE", f"{damage:,} / {boss_max_hp:,}"),
+        ("DPS PROMEDIO", f"{dps:.1f}/s"),
+    ]
+    right = [
+        ("ROCES", f"{graze:,}"),
+        ("GOLPES", f"{hits}"),
+        ("COMBO MÁX", f"x{max_combo:.1f}"),
+    ]
+    for i, ((label_a, value_a), (label_b, value_b)) in enumerate(zip(left, right)):
+        y = box.top + 188 + i * 66
+        text(screen, label_a, left_x, y, 16, (155, 160, 195))
+        text(screen, value_a, left_x, y + 22, 28, WHITE, bold=True)
+        text(screen, label_b, right_x, y, 16, (155, 160, 195))
+        text(screen, value_b, right_x, y + 22, 28, WHITE, bold=True)
+
+    text(screen, "PUNTUACIÓN", w // 2, box.top + 396, 18, (155, 160, 195), "center")
+    text(screen, f"{score:,}", w // 2, box.top + 420, 48, accent, "center", True)
+    if new_best:
+        text(screen, "NUEVO RÉCORD", w // 2, box.top + 484, 20, ORANGE, "center", True)
+    else:
+        text(screen, f"MEJOR  {best:,}", w // 2, box.top + 484, 20, ORANGE, "center")
+
+    text(screen, "R / ENTER: reintentar      ESC: menú",
+         w // 2, box.bottom - 40, 19, (180, 185, 220), "center")
 
 
 def draw_hud(screen: pygame.Surface, *, score: int, combo: float, lives: int,

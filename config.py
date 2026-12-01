@@ -84,7 +84,7 @@ DIFFICULTIES = {
     },
     "DIFÍCIL": {
         "lives": 3,
-        "boss_hp": 1000,
+        "boss_hp": 900,
         "bullet_speed": 1.18,
         "density": 1.35,
         "graze_radius": 16,

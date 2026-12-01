@@ -24,8 +24,8 @@ from Enemy import Enemy
 from Particles import ParticleSystem
 from Player import Player
 from SoundManager import SoundManager
-from ui import (draw_game_over, draw_hud, draw_options, draw_pause,
-                draw_scrubber, draw_title, draw_victory, text)
+from ui import (draw_hud, draw_options, draw_pause, draw_results,
+                draw_scrubber, draw_title, text)
 
 TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS = range(6)
 
@@ -64,6 +64,7 @@ class Game:
         self.state = TITLE
         self.difficulty_index = 1
         self.best = self._load_best()
+        self.song_title = os.path.splitext(os.path.basename(DEFAULT_MUSIC))[0].replace("_", " ")
         self.debug = False
         self.elapsed = 0.0
         self.shake = 0.0
@@ -231,6 +232,10 @@ class Game:
         self.score = 0
         self.combo = 1.0
         self.combo_timer = 0.0
+        self.run_time = 0.0
+        self.hits_taken = 0
+        self.max_combo = 1.0
+        self.new_best = False
         self.death_timer = 0.0
         self.shake = 0.0
         self.flash = 0.0
@@ -252,7 +257,8 @@ class Game:
             self.state = VICTORY
         else:
             self.state = GAME_OVER
-        if self.score > self.best:
+        self.new_best = self.score > self.best
+        if self.new_best:
             self.best = self.score
             self._save_best(self.best)
 
@@ -373,6 +379,7 @@ class Game:
                 self.death_timer = max(0.0, self.death_timer - dt)
             return
 
+        self.run_time += dt
         keys = pygame.key.get_pressed()
         self.player.update(dt, keys, music, target=self.enemy)
         if self.player.consume_bomb():
@@ -431,6 +438,7 @@ class Game:
                     bullet.dead = True
                     self.score += int(14 * self.combo)
                     self.combo = min(4.0, self.combo + 0.018)
+                    self.max_combo = max(self.max_combo, self.combo)
                     self.combo_timer = 1.8
                     self.particles.burst(bullet.x, bullet.y, (255, 220, 90), 4, 110, 0.35, 3)
                     self.sound.play("enemy_hit")
@@ -448,6 +456,7 @@ class Game:
             if bullet.collides(player.centerx, player.centery, PLAYER_HITBOX):
                 bullet.dead = True
                 if player.take_damage():
+                    self.hits_taken += 1
                     self.particles.burst(bullet.x, bullet.y, MAGENTA, 28, 220, 0.8, 5)
                     self.sound.play("player_hit")
                     self.shake = 18
@@ -529,10 +538,24 @@ class Game:
                      homing=(self.player.homing if self.difficulty_name == "FÁCIL" else None))
             if self.state == PAUSED:
                 draw_pause(self.frame)
-            elif self.state == GAME_OVER:
-                draw_game_over(self.frame, self.score, self.player.graze, self.best)
-            elif self.state == VICTORY:
-                draw_victory(self.frame, self.score, self.player.graze, self.best)
+            elif self.state in (GAME_OVER, VICTORY):
+                damage = max(0, self.enemy.max_health - max(0, self.enemy.health))
+                draw_results(
+                    self.frame,
+                    victory=self.state == VICTORY,
+                    song=self.song_title,
+                    difficulty=self.difficulty_name,
+                    score=self.score,
+                    best=self.best,
+                    new_best=self.new_best,
+                    run_time=self.run_time,
+                    graze=self.player.graze,
+                    hits=self.hits_taken,
+                    max_combo=self.max_combo,
+                    phases=self.enemy.phase,
+                    damage=damage,
+                    boss_max_hp=self.enemy.max_health,
+                )
             if self.debug:
                 draw_scrubber(self.frame, music, self.conductor.scrubbing)
 

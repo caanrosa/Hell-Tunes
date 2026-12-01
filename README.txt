@@ -81,7 +81,7 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    Los patrones circulares (anillos, espirales, cruces, flores) nacen en el
    centro del sprite; los abanicos, olas y muros salen de su borde inferior.
    Al recibir daño el sprite parpadea en blanco recortado a su silueta.
-   La vida del jefe es 1000 en FÁCIL, 700 en NORMAL y 1000 en DIFÍCIL: el
+   La vida del jefe es 1000 en FÁCIL, 700 en NORMAL y 900 en DIFÍCIL: el
    ajuste compensa que sin teledirigido se impacta menos y mantiene la pelea
    en una duración razonable.
 
@@ -96,6 +96,8 @@ MECÁNICA DE JUEGO
   vida al jefe: es una herramienta de supervivencia, no de daño.
 - Puntuación con combo, bonos de fase, bonos de graze y bonus final; la
   mejor puntuación se guarda en assets/.helltunes_best.txt.
+- Pantalla de resultados con tiempo, daño al jefe, DPS promedio, fases, roces,
+  golpes recibidos, combo máximo y récord.
 - Colisiones circulares y movimiento en coma flotante con delta-time, con lo
   que el juego se siente igual a 60 que a 144 FPS.
 - Fondo (rejilla, estrellas, pulso) y cámara (sacudida, destellos) reactivos
