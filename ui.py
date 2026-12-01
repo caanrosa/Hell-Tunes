@@ -63,7 +63,7 @@ def draw_title(screen: pygame.Surface, difficulty: str, best: int, t: float) -> 
         text(screen, "C: disparo teledirigido ON/OFF (solo en FÁCIL)",
              w // 2, h // 2 + 88, 17, GREEN, "center")
 
-    text(screen, "ENTRAR / ESPACIO  —  empezar", w // 2, h // 2 + 126,
+    text(screen, "ENTRAR / ESPACIO  —  elegir nivel", w // 2, h // 2 + 126,
          28, tuple(int(c * (0.7 + 0.3 * pulse)) for c in GREEN), "center", True)
     text(screen, "Flechas / WASD: mover     Z / ESPACIO: disparar     SHIFT: concentrar     X: bomba",
          w // 2, h - 92, 19, WHITE, "center")
@@ -71,6 +71,84 @@ def draw_title(screen: pygame.Surface, difficulty: str, best: int, t: float) -> 
          w // 2, h - 60, 17, (150, 150, 185), "center")
     if best:
         text(screen, f"MEJOR PUNTUACIÓN  {best:,}", w // 2, h - 28, 17, ORANGE, "center")
+
+
+def folder_button_rect(screen: pygame.Surface) -> pygame.Rect:
+    w, h = screen.get_size()
+    return pygame.Rect(w // 2 - 140, h - 260, 280, 52)
+
+
+def level_arrow_rects(screen: pygame.Surface) -> tuple[pygame.Rect, pygame.Rect]:
+    w, _ = screen.get_size()
+    return (pygame.Rect(70, 285, 80, 130),
+            pygame.Rect(w - 150, 285, 80, 130))
+
+
+def draw_level_select(screen: pygame.Surface, titles: list[str], index: int,
+                      difficulty: str, best: int, t: float) -> None:
+    """Carrusel de niveles: cada canción es un nivel generado por su análisis."""
+    w, h = screen.get_size()
+    overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+    overlay.fill((4, 3, 14, 95))
+    screen.blit(overlay, (0, 0))
+
+    text(screen, "NIVELES", w // 2, 76, 54, CYAN, "center", True)
+    text(screen, "elige una canción y entra a jugar",
+         w // 2, 132, 20, (180, 185, 220), "center")
+
+    if not titles:
+        text(screen, "No hay canciones en assets/songs.",
+             w // 2, h // 2 - 20, 30, RED, "center", True)
+        text(screen, "Agrega archivos MP3, OGG, WAV o FLAC y pulsa R.",
+             w // 2, h // 2 + 24, 20, WHITE, "center")
+    else:
+        index = max(0, min(index, len(titles) - 1))
+        accent = (CYAN, MAGENTA, ORANGE, GREEN)[index % 4]
+        card = pygame.Rect((w - 700) // 2, 185, 700, 330)
+        pygame.draw.rect(screen, (10, 8, 24),
+                         card.move(0, 8), border_radius=18)
+        pygame.draw.rect(screen, (16, 12, 34), card, border_radius=18)
+        pygame.draw.rect(screen, accent, card, 3, border_radius=18)
+
+        text(screen, f"NIVEL {index + 1:02d} / {len(titles):02d}",
+             w // 2, card.top + 44, 18, (170, 175, 210), "center", True)
+        title = titles[index]
+        title_size = 42 if len(title) <= 24 else 34 if len(title) <= 38 else 28
+        text(screen, title, w // 2, card.top + 104, title_size, WHITE, "center", True)
+        pygame.draw.line(screen, accent, (card.left + 60, card.top + 150),
+                         (card.right - 60, card.top + 150), 1)
+        text(screen, f"DIFICULTAD  {difficulty}",
+             w // 2, card.top + 188, 24, accent, "center", True)
+        text(screen, "Patrones generados por el análisis musical",
+             w // 2, card.top + 228, 17, (175, 180, 215), "center")
+        pulse = 0.5 + 0.5 * math.sin(t * 3.2)
+        text(screen, "ENTER para jugar", w // 2, card.top + 282,
+             22, tuple(int(c * (0.65 + 0.35 * pulse)) for c in GREEN),
+             "center", True)
+
+        left, right = level_arrow_rects(screen)
+        text(screen, "‹", left.centerx, left.centery, 92, accent, "center", True)
+        text(screen, "›", right.centerx, right.centery, 92, accent, "center", True)
+
+        dots_y = 548
+        dot_gap = 26
+        start_x = w // 2 - (len(titles) - 1) * dot_gap // 2
+        for i in range(len(titles)):
+            color = accent if i == index else (70, 75, 105)
+            pygame.draw.circle(screen, color, (start_x + i * dot_gap, dots_y),
+                               7 if i == index else 5)
+
+        if best:
+            text(screen, f"MEJOR EN ESTE NIVEL  {best:,}",
+                 w // 2, 590, 18, ORANGE, "center")
+
+    button = folder_button_rect(screen)
+    pygame.draw.rect(screen, (20, 16, 42), button, border_radius=10)
+    pygame.draw.rect(screen, CYAN, button, 2, border_radius=10)
+    text(screen, "ABRIR CARPETA", button.centerx, button.centery,
+         22, CYAN, "center", True)
+    text(screen, "← → nivel     ↑ ↓ dificultad     ENTER jugar     R actualizar     ESC volver",
+         w // 2, h - 76, 18, (180, 185, 220), "center")
 
 
 def draw_pause(screen: pygame.Surface) -> None:
@@ -169,13 +247,13 @@ def draw_results(screen: pygame.Surface, *, victory: bool, song: str,
         text(screen, value_b, right_x, y + 22, 28, WHITE, bold=True)
 
     text(screen, "PUNTUACIÓN", w // 2, box.top + 396, 18, (155, 160, 195), "center")
-    text(screen, f"{score:,}", w // 2, box.top + 420, 48, accent, "center", True)
+    text(screen, f"{score:,}", w // 2, box.top + 432, 48, accent, "center", True)
     if new_best:
-        text(screen, "NUEVO RÉCORD", w // 2, box.top + 484, 20, ORANGE, "center", True)
+        text(screen, "NUEVO RÉCORD", w // 2, box.top + 500, 20, ORANGE, "center", True)
     else:
-        text(screen, f"MEJOR  {best:,}", w // 2, box.top + 484, 20, ORANGE, "center")
+        text(screen, f"MEJOR  {best:,}", w // 2, box.top + 500, 20, ORANGE, "center")
 
-    text(screen, "R / ENTER: reintentar      ESC: menú",
+    text(screen, "R / ENTER: reintentar      ESC: niveles",
          w // 2, box.bottom - 40, 19, (180, 185, 220), "center")
 
 

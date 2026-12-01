@@ -25,8 +25,17 @@ CONTROLES
     ESC ..................... salir del juego desde el menú
     F3 ...................... depuración + scrubber
     C ....................... teledirigido ON/OFF (solo en FÁCIL)
-    IZQUIERDA/DERECHA ....... elegir dificultad en el menú
+    IZQUIERDA/DERECHA ....... elegir dificultad en el título
+    ENTER / ESPACIO / Z ..... abrir la lista de niveles en el título
     R o ENTER ............... reiniciar al terminar
+
+    En la lista de niveles:
+    IZQUIERDA/DERECHA ....... cambiar de canción (nivel)
+    ARRIBA/ABAJO ............ cambiar de dificultad
+    ENTER / ESPACIO / Z ..... jugar el nivel seleccionado
+    R ....................... releer la carpeta de canciones
+    ESC ..................... volver al título
+    Botón ABRIR CARPETA ..... abre assets/songs en el explorador
 
     Con F3 activo (durante la partida), teclas numéricas —sin modificadores—:
     1 / 2 ................... saltar 1 beat hacia atrás / adelante
@@ -51,8 +60,12 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
 -------------------------------
 1. audio_analysis.py decodifica el MP3 con pygame.sndarray, calcula energía
    (RMS), flujo espectral (STFT con numpy), onsets y el BPM por
-   autocorrelación. Busca además la fase que alinea los beats con los onsets.
-   El resultado se guarda en assets/.helltunes_analysis.npz (se reutiliza
+   autocorrelación. La autocorrelación puede devolver una octava equivocada
+   (43 BPM para una canción de 172), así que el tempo se normaliza a
+   ~100-185 BPM y después se busca la fase que mejor alinea los beats con
+   los onsets. Si un beat cae a menos de 40 ms de un golpe real, se pega a él
+   para que el desfase no se acumule en canciones largas. El resultado se
+   guarda en una caché .npz por canción dentro de assets/songs/ (se reutiliza
    mientras la canción no cambie).
 
 2. conductor.py sigue la reproducción real (pygame.mixer.music.get_pos(),
@@ -65,21 +78,27 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    análisis se descarta automáticamente la anterior.
 
 3. patterns.py elige los ataques según ese tier y ese "color" musical: los
-   graves favorecen anillos, barreras y cruces; los agudos favorecen
-   espirales, abanicos, olas y lluvia. Un historial de los últimos patrones
+   graves favorecen anillos, barreras, cruces y cortinas; los agudos
+   favorecen espirales, abanicos, lluvias y látigos. El catálogo tiene 20
+   patrones repartidos en cuatro tiers. Un historial de los últimos patrones
    evita repetir el anterior (y penaliza los dos anteriores), y cada patrón
    tiene una variante espejo/giro para que no se vea dos veces igual.
-   En las partes tranquilas
-   hay un patrón por compás (anillos lentos, abanicos, olas); al crecer la
-   intensidad aparecen espirales, flores y cruces; en el clímax entran
-   barreras con hueco, lluvia acelerada, cometas que persiguen y anillos
-   dobles. Los cambios de tier también producen destellos y un anillo extra,
-   como si el jefe "cayera" con el drop de la canción.
+   Además, cada canción tiene una "firma" estable: dos patrones del tier
+   actual reciben más peso, así que cada tema desarrolla motivos
+   reconocibles sin necesidad de niveles escritos a mano.
+   En las partes tranquilas hay un patrón por compás (anillos lentos,
+   abanicos, olas, anillo roto); al crecer la intensidad aparecen espirales,
+   flores, cruces, molinetes y lluvia lateral; en el clímax entran barreras,
+   cortinas, perseguidores, estrellas, tormentas y lluvia cruzada. Los
+   cambios de tier también producen destellos y un anillo extra, como si el
+   jefe "cayera" con el drop de la canción.
 
 4. Enemy.py cambia de fase con la vida (3 fases, cada una limpia la pantalla
    y dispara un estallido) pero la *forma* del ataque la decide la música.
-   Los patrones circulares (anillos, espirales, cruces, flores) nacen en el
-   centro del sprite; los abanicos, olas y muros salen de su borde inferior.
+   Los patrones circulares (anillos, espirales, cruces, flores, molinetes,
+   estrellas y tormentas) nacen en el centro del sprite; los abanicos, olas,
+   cortinas y muros salen de su borde inferior; la lluvia lateral y cruzada
+   entra desde los bordes de la pantalla.
    Al recibir daño el sprite parpadea en blanco recortado a su silueta.
    La vida del jefe es 1000 en FÁCIL, 700 en NORMAL y 900 en DIFÍCIL: el
    ajuste compensa que sin teledirigido se impacta menos y mantiene la pelea
@@ -94,8 +113,11 @@ MECÁNICA DE JUEGO
   en NORMAL y DIFÍCIL hay que apuntar con la nave para derrotar al jefe.
 - La bomba despeja las balas y aturde brevemente al jugador, pero no quita
   vida al jefe: es una herramienta de supervivencia, no de daño.
-- Puntuación con combo, bonos de fase, bonos de graze y bonus final; la
-  mejor puntuación se guarda en assets/.helltunes_best.txt.
+- Puntuación con combo, bonos de fase, bonos de graze y bonus final; el
+  récord se guarda por canción en assets/.helltunes_best.json.
+- La lista de niveles es un carrusel de las canciones de assets/songs/
+  (MP3, OGG, WAV o FLAC). No hay mapas manuales: cada canción genera su nivel
+  al analizarse, y puedes añadir temas nuevos dejándolos en esa carpeta.
 - Pantalla de resultados con tiempo, daño al jefe, DPS promedio, fases, roces,
   golpes recibidos, combo máximo y récord.
 - Colisiones circulares y movimiento en coma flotante con delta-time, con lo
@@ -116,8 +138,11 @@ ESTRUCTURA
     Bullet.py          balas vectoriales con sprites cacheados
     Particles.py       partículas y efectos
     SoundManager.py    sonidos tolerantes a fallos, music play/pause
+    songs.py           descubre canciones y abre la carpeta de música
     ui.py              HUD y menús
     test_smoke.py      prueba sin ventana (python test_smoke.py)
+
+    assets/songs/      una canción = un nivel (MP3, OGG, WAV o FLAC)
 
 PRUEBAS
 -------
@@ -133,8 +158,8 @@ sonido.
 
 IDEAS FUTURAS
 -------------
-- Selección de canción propia desde el menú (audio_analysis ya acepta
-  cualquier ruta; falta el selector de archivos).
+- Modo práctica accesible desde el título y desde la pausa.
+- Un segundo jefe con identidad propia (forma y patrones distintos).
 - Editor de niveles y guardado de mapas de beats por canción.
 - Más jefes con patrones temáticos y powers-ups.
 - Exportación con PyInstaller.

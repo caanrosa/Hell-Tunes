@@ -16,7 +16,8 @@ import pygame
 
 from audio_analysis import get_analysis
 from conductor import Conductor
-from config import (BG, BEST_PATH, DEFAULT_MUSIC, DEFAULT_SETTINGS, DIFFICULTIES,
+from config import (BG, BEST_PATH, BEST_PATH_LEGACY, DEFAULT_MUSIC,
+                    DEFAULT_SETTINGS, DIFFICULTIES,
                     DIFFICULTY_ORDER, FPS_OPTIONS, GRID, HEIGHT, MAGENTA,
                     MAX_DT, PLAYER_HITBOX, BOMB_DAMAGE, SETTINGS_PATH,
                     WIDTH, WHITE)
@@ -24,10 +25,12 @@ from Enemy import Enemy
 from Particles import ParticleSystem
 from Player import Player
 from SoundManager import SoundManager
-from ui import (draw_hud, draw_options, draw_pause, draw_results,
-                draw_scrubber, draw_title, text)
+from songs import discover_songs, open_songs_folder, song_title
+from ui import (draw_hud, draw_level_select, draw_options, draw_pause,
+                draw_results, draw_scrubber, draw_title, folder_button_rect,
+                level_arrow_rects, text)
 
-TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS = range(6)
+TITLE, PLAYING, PAUSED, GAME_OVER, VICTORY, OPTIONS, LEVEL_SELECT = range(7)
 
 
 class Game:
@@ -47,6 +50,18 @@ class Game:
         self.options_return = TITLE
         self.set_display_mode(self.settings["fullscreen"])
 
+        # Los "niveles" son las canciones de assets/songs. El análisis musical
+        # genera el nivel; aquí solo construimos el acceso visual.
+        self.level_paths = discover_songs()
+        if not self.level_paths and os.path.isfile(DEFAULT_MUSIC):
+            self.level_paths = [DEFAULT_MUSIC]
+        self.level_index = 0
+        if DEFAULT_MUSIC in self.level_paths:
+            self.level_index = self.level_paths.index(DEFAULT_MUSIC)
+        self.song_path = (self.level_paths[self.level_index]
+                          if self.level_paths else DEFAULT_MUSIC)
+        self.song_title = song_title(self.song_path)
+
         # Pantalla de carga: analizar la canción puede tardar un segundo.
         self.screen.fill(BG)
         text(self.screen, "Analizando la música…",
@@ -54,17 +69,17 @@ class Game:
              28, WHITE, "center")
         pygame.display.flip()
 
-        self.sound = SoundManager(DEFAULT_MUSIC)
+        self.sound = SoundManager(self.song_path)
         self.sound.set_music_volume(self.settings["music_volume"])
         self.sound.set_sfx_volume(self.settings["sfx_volume"])
-        self.analysis = get_analysis(DEFAULT_MUSIC)
+        self.analysis = get_analysis(self.song_path)
         self.conductor = Conductor(self.analysis)
         self.particles = ParticleSystem()
 
         self.state = TITLE
         self.difficulty_index = 1
-        self.best = self._load_best()
-        self.song_title = os.path.splitext(os.path.basename(DEFAULT_MUSIC))[0].replace("_", " ")
+        self.best_scores = self._load_bests()
+        self._set_current_best()
         self.debug = False
         self.elapsed = 0.0
         self.shake = 0.0
@@ -82,28 +97,49 @@ class Game:
         self.player: Player | None = None
         self.enemy: Enemy | None = None
         self.new_run(start_state=TITLE)
-        self.sound.play_music(DEFAULT_MUSIC)
+        self.sound.play_music(self.song_path)
         print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F3")
+        print("[juego] ENTER en el título abre la lista de niveles")
         print("[juego] debug (F3): 1/2 ±1 beat, 3/4 ±5 s, L reanudar")
 
     # ------------------------------------------------------------------
     # Persistencia y partida
     # ------------------------------------------------------------------
     @staticmethod
-    def _load_best() -> int:
+    def _load_bests() -> dict[str, int]:
+        """Récord por canción. La clave es el nombre del archivo."""
+        bests: dict[str, int] = {}
         try:
             with open(BEST_PATH, "r", encoding="utf-8") as fh:
-                return int(fh.read().strip())
+                data = json.load(fh)
+            bests = {str(k): int(v) for k, v in data.items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        # Migración: versiones anteriores guardaban un único récord global.
+        try:
+            with open(BEST_PATH_LEGACY, "r", encoding="utf-8") as fh:
+                legacy = int(fh.read().strip())
         except (OSError, ValueError):
-            return 0
+            return bests
+        key = os.path.basename(DEFAULT_MUSIC)
+        if legacy > bests.get(key, 0):
+            bests[key] = legacy
+            Game._save_bests(bests)
+        return bests
 
     @staticmethod
-    def _save_best(score: int) -> None:
+    def _save_bests(bests: dict[str, int]) -> None:
         try:
             with open(BEST_PATH, "w", encoding="utf-8") as fh:
-                fh.write(str(score))
+                json.dump(bests, fh, indent=2, ensure_ascii=False)
         except OSError:
             pass
+
+    def best_for(self, path: str) -> int:
+        return self.best_scores.get(os.path.basename(path), 0)
+
+    def _set_current_best(self) -> None:
+        self.best = self.best_for(self.song_path)
 
     # ------------------------------------------------------------------
     # Ajustes (volumen, FPS y pantalla)
@@ -161,6 +197,16 @@ class Game:
         except Exception as exc:
             print(f"[pantalla] No se pudo cambiar el modo: {exc}")
 
+    def _window_to_frame(self, pos: tuple[int, int]) -> tuple[float, float]:
+        """Traduce un clic de la ventana a las coordenadas lógicas 1200x900."""
+        sw, sh = self.screen.get_size()
+        scale = min(sw / WIDTH, sh / HEIGHT)
+        if scale <= 0:
+            return (0.0, 0.0)
+        ox = (sw - WIDTH * scale) / 2
+        oy = (sh - HEIGHT * scale) / 2
+        return ((pos[0] - ox) / scale, (pos[1] - oy) / scale)
+
     def open_options(self, return_state: int) -> None:
         self.options_return = return_state
         self.options_index = 0
@@ -190,7 +236,73 @@ class Game:
     def return_to_menu(self) -> None:
         self.sound.pause_music(False)
         self.new_run(start_state=TITLE)
-        self.sound.play_music(DEFAULT_MUSIC)
+        self.sound.play_music(self.song_path)
+
+    def return_to_levels(self) -> None:
+        self.sound.pause_music(False)
+        self.new_run(start_state=LEVEL_SELECT)
+        self.sound.play_music(self.song_path)
+
+    def refresh_levels(self) -> None:
+        """Vuelve a leer assets/songs sin perder la canción seleccionada."""
+        current = self.song_path
+        paths = discover_songs()
+        if not paths and os.path.isfile(DEFAULT_MUSIC):
+            paths = [DEFAULT_MUSIC]
+        self.level_paths = paths
+        if current in paths:
+            self.level_index = paths.index(current)
+        elif paths:
+            self.level_index = min(self.level_index, len(paths) - 1)
+        else:
+            self.level_index = 0
+
+    def open_level_select(self) -> None:
+        self.refresh_levels()
+        if not self.level_paths:
+            self.new_run()
+            return
+        self.state = LEVEL_SELECT
+        self.sound.pause_music(False)
+
+    def change_level(self, direction: int) -> None:
+        if self.level_paths:
+            self.level_index = ((self.level_index + direction)
+                                % len(self.level_paths))
+
+    def change_difficulty(self, direction: int) -> None:
+        self.difficulty_index = ((self.difficulty_index + direction)
+                                 % len(DIFFICULTY_ORDER))
+
+    def open_songs_dir(self) -> None:
+        open_songs_folder()
+        self.refresh_levels()
+
+    def _show_loading(self, message: str = "Analizando la música…") -> None:
+        self.screen.fill(BG)
+        text(self.screen, message, self.screen.get_width() // 2,
+             self.screen.get_height() // 2, 28, WHITE, "center")
+        pygame.display.flip()
+
+    def start_selected_level(self) -> None:
+        if not self.level_paths:
+            self.new_run()
+            return
+        path = self.level_paths[self.level_index]
+        if path != self.song_path:
+            self._show_loading()
+            try:
+                analysis = get_analysis(path)
+            except Exception as exc:
+                print(f"[canciones] No se pudo analizar {path}: {exc}")
+                return
+            self.analysis = analysis
+            self.conductor = Conductor(analysis)
+            self.song_path = path
+            self.song_title = song_title(path)
+            self._set_current_best()
+        self.sound.stop_music()
+        self.new_run(start_state=PLAYING)
 
     # ------------------------------------------------------------------
     # Scrubber de depuración (F3)
@@ -209,7 +321,7 @@ class Game:
     def resume_scrub(self) -> None:
         """Vuelve a sincronizar el reloj musical con la reproducción."""
         position = self.conductor.resume()
-        self.sound.play_music(DEFAULT_MUSIC, start=position)
+        self.sound.play_music(self.song_path, start=position)
 
     @property
     def difficulty_name(self) -> str:
@@ -242,7 +354,7 @@ class Game:
         self.state = start_state
         if start_state == PLAYING:
             # Primero se reinicia la canción y después el reloj musical.
-            self.sound.play_music(DEFAULT_MUSIC)
+            self.sound.play_music(self.song_path)
             self.conductor.reset()
 
     @staticmethod
@@ -260,7 +372,8 @@ class Game:
         self.new_best = self.score > self.best
         if self.new_best:
             self.best = self.score
-            self._save_best(self.best)
+            self.best_scores[os.path.basename(self.song_path)] = self.best
+            self._save_bests(self.best_scores)
 
     # ------------------------------------------------------------------
     # Eventos
@@ -270,6 +383,18 @@ class Game:
             if event.type == pygame.QUIT:
                 self.running = False
                 return
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if self.state == LEVEL_SELECT:
+                    point = self._window_to_frame(event.pos)
+                    if folder_button_rect(self.frame).collidepoint(point):
+                        self.open_songs_dir()
+                    else:
+                        left, right = level_arrow_rects(self.frame)
+                        if left.collidepoint(point):
+                            self.change_level(-1)
+                        elif right.collidepoint(point):
+                            self.change_level(1)
+                continue
             if event.type != pygame.KEYDOWN:
                 continue
             key = event.key
@@ -323,11 +448,29 @@ class Game:
                 elif key == pygame.K_RIGHT:
                     self.difficulty_index = (self.difficulty_index + 1) % len(DIFFICULTY_ORDER)
                 elif key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_z):
-                    self.new_run()
+                    self.open_level_select()
                 elif key == pygame.K_o:
                     self.open_options(TITLE)
                 elif key == pygame.K_ESCAPE:
                     self.running = False  # salir del juego desde el menú
+
+            elif self.state == LEVEL_SELECT:
+                if key in (pygame.K_LEFT, pygame.K_a):
+                    self.change_level(-1)
+                elif key in (pygame.K_RIGHT, pygame.K_d):
+                    self.change_level(1)
+                elif key in (pygame.K_UP, pygame.K_w):
+                    self.change_difficulty(-1)
+                elif key in (pygame.K_DOWN, pygame.K_s):
+                    self.change_difficulty(1)
+                elif key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_z):
+                    self.start_selected_level()
+                elif key == pygame.K_o:
+                    self.open_options(LEVEL_SELECT)
+                elif key == pygame.K_r:
+                    self.refresh_levels()
+                elif key == pygame.K_ESCAPE:
+                    self.state = TITLE
 
             elif self.state == PLAYING:
                 if key in (pygame.K_p, pygame.K_ESCAPE):
@@ -354,7 +497,7 @@ class Game:
                 if key in (pygame.K_r, pygame.K_RETURN, pygame.K_SPACE):
                     self.new_run()
                 elif key == pygame.K_ESCAPE:
-                    self.return_to_menu()
+                    self.return_to_levels()
 
     # ------------------------------------------------------------------
     # Actualización
@@ -507,7 +650,8 @@ class Game:
         music = self.conductor.state
         self.draw_background(music)
 
-        if self.player is not None and self.state != TITLE:
+        if self.player is not None and self.state in (PLAYING, PAUSED,
+                                                       GAME_OVER, VICTORY):
             self.enemy.draw(self.world, music)
             self.player.draw(self.world)
             self.particles.draw(self.world)
@@ -526,6 +670,17 @@ class Game:
 
         if self.state == TITLE:
             draw_title(self.frame, self.difficulty_name, self.best, self.elapsed)
+        elif self.state == LEVEL_SELECT:
+            selected_best = (self.best_for(self.level_paths[self.level_index])
+                             if self.level_paths else 0)
+            draw_level_select(
+                self.frame,
+                [song_title(path) for path in self.level_paths],
+                self.level_index,
+                self.difficulty_name,
+                selected_best,
+                self.elapsed,
+            )
         elif self.state == OPTIONS:
             draw_options(self.frame, self.settings, self.options_index, self.sound.muted)
         else:

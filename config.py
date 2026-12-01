@@ -13,12 +13,15 @@ import os
 # ---------------------------------------------------------------------------
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+SONGS_DIR = os.path.join(ASSETS_DIR, "songs")
 SOUNDS_DIR = os.path.join(ASSETS_DIR, "sounds")
+AUDIO_EXTENSIONS = (".mp3", ".ogg", ".wav", ".flac")
 
-DEFAULT_MUSIC = os.path.join(ASSETS_DIR, "Battle_Againts_A_True_Hero.mp3")
+DEFAULT_MUSIC = os.path.join(SONGS_DIR, "Battle_Againts_A_True_Hero.mp3")
 BOSS_IMAGE = os.path.join(ASSETS_DIR, "Boss.png")
 SETTINGS_PATH = os.path.join(ASSETS_DIR, ".helltunes_settings.json")
-BEST_PATH = os.path.join(ASSETS_DIR, ".helltunes_best.txt")
+BEST_PATH = os.path.join(ASSETS_DIR, ".helltunes_best.json")
+BEST_PATH_LEGACY = os.path.join(ASSETS_DIR, ".helltunes_best.txt")
 
 SOUND_FILES = {
     "player_shot": "mus_sfx_a_bullet.wav",

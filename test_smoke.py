@@ -19,7 +19,8 @@ import pygame.surfarray as surfarray  # noqa: E402
 
 from config import (BOMB_DAMAGE, FPS_OPTIONS,
                     PLAYER_GRAZE_PER_POWER)  # noqa: E402
-from Main import GAME_OVER, OPTIONS, PLAYING, TITLE, VICTORY, Game  # noqa: E402
+from Main import (GAME_OVER, LEVEL_SELECT, OPTIONS, PLAYING, TITLE, VICTORY,
+                  Game)  # noqa: E402
 
 DT = 1 / 60
 
@@ -43,9 +44,22 @@ def main() -> None:
             if draw_every and frame % draw_every == 0:
                 game.draw(60)
 
-    # Menú -> partida. FÁCIL tiene teledirigido, así que el piloto automático
-    # puede hacer daño suficiente para comprobar el resto del flujo.
+    # Menú -> selección de nivel -> partida. FÁCIL tiene teledirigido, así que
+    # el piloto automático puede hacer daño suficiente para comprobar el resto.
     game.difficulty_index = 0
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(10, 10)
+    assert game.state == LEVEL_SELECT, f"no se abrió la lista de niveles: {game.state}"
+    assert len(game.level_paths) >= 3, "faltan canciones/niveles en assets/songs"
+    from audio_analysis import _cache_path
+    assert _cache_path(game.level_paths[0]) != _cache_path(game.level_paths[1]), \
+        "la caché de análisis se comparte entre canciones"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+    step(2)
+    assert game.level_index == 1, "la flecha derecha no cambió de nivel"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT))
+    step(2)
+    assert game.level_index == 0, "la flecha izquierda no volvió al nivel anterior"
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(10, 10)
     assert game.state == PLAYING, f"estado inesperado: {game.state}"
@@ -74,6 +88,18 @@ def main() -> None:
     assert max_enemy_bullets > 20, "el jefe no disparó patrones"
     assert game.enemy.health < game.enemy.max_health * 0.8, "el jugador no hizo daño suficiente"
     assert game.conductor.state.beat_index > 50, "no se detectaron beats"
+
+    # Tempo: la corrección de octavas debe rescatar canciones lentas a 43 BPM.
+    from audio_analysis import _normalize_bpm
+    assert abs(_normalize_bpm(43.05) - 172.2) < 0.1, "no se corrigió el submúltiplo"
+    assert abs(_normalize_bpm(75.0) - 150.0) < 0.1, "no se corrigió el tempo lento"
+    assert abs(_normalize_bpm(280.0) - 140.0) < 0.1, "no se corrigió el tempo rápido"
+
+    # Catálogo: todos los patrones declarados deben tener preferencia musical.
+    from patterns import BAND_OF_CLASS, BY_TIER
+    catalog = {cls for classes in BY_TIER.values() for cls in classes}
+    assert len(catalog) >= 18, f"catálogo corto: {len(catalog)} patrones"
+    assert catalog == set(BAND_OF_CLASS), "hay patrones sin banda asignada"
 
     # Bandas espectrales: el analysis nuevo debe traer graves/medios/agudos.
     bands = game.analysis.bands
@@ -134,6 +160,9 @@ def main() -> None:
     assert game.state == VICTORY, f"no se llegó a victoria: {game.state}"
     assert game.run_time > 0, "no se registró el tiempo de partida"
     assert game.max_combo >= 1.0, "combo máximo inválido"
+    song_key = os.path.basename(game.song_path)
+    assert game.best_scores.get(song_key, 0) == game.best, \
+        "el récord no quedó guardado por canción"
 
     # Reinicio y derrota.
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_r))
@@ -146,6 +175,9 @@ def main() -> None:
     assert game.state == GAME_OVER, f"no se llegó a game over: {game.state}"
 
     # Opciones: volumen, FPS, silencio y navegación.
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+    step(2)
+    assert game.state == LEVEL_SELECT
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
     step(2)
     assert game.state == TITLE
@@ -178,6 +210,8 @@ def main() -> None:
     # Pausa -> menú principal.
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(2)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
     step(2)
     assert game.state == 2, "no se entró en pausa"
@@ -186,6 +220,8 @@ def main() -> None:
     assert game.state == TITLE
 
     # Scrubber de depuración: saltos de un beat y de 5 s, y reanudación.
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(2)
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F3))
@@ -218,6 +254,8 @@ def main() -> None:
     game.new_run(start_state=TITLE)
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(2)
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    step(2)
     assert not game.player.homing
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
     step(2)
@@ -225,7 +263,7 @@ def main() -> None:
 
     game.settings.update(original_settings)
     game._save_settings()
-    print("[smoke] OK: análisis, patrones, fases, victoria, derrota y opciones")
+    print("[smoke] OK: análisis, niveles, patrones, fases, victoria, derrota y opciones")
     pygame.quit()
 
 

@@ -19,6 +19,7 @@ que el juego siga siendo jugable.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 
@@ -31,7 +32,7 @@ from config import DEFAULT_MUSIC
 TARGET_SR = 22050   # suficiente para análisis rítmico y mitad de memoria
 FRAME_SIZE = 1024   # ~46 ms por ventana
 HOP_SIZE = 512      # ~23 ms entre ventanas
-CACHE_VERSION = "7"  # subcada al añadir/equilibrar bandas espectrales
+CACHE_VERSION = "8"  # sube al cambiar tempo, beats o bandas espectrales
 
 
 @dataclass
@@ -118,6 +119,21 @@ def _moving_average(x: np.ndarray, size: int) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Análisis principal
 # ---------------------------------------------------------------------------
+def _normalize_bpm(bpm: float) -> float:
+    """Lleva el tempo detectado a un rango jugable corrigiendo octavas.
+
+    La autocorrelación puede devolver un submúltiplo (43 BPM para 172) o un
+    múltiplo (300 para 150). Se corrige hasta caer en ~100-185 BPM.
+    """
+    if bpm <= 0.0:
+        return bpm
+    while bpm < 100.0 and bpm * 2.0 <= 185.0:
+        bpm *= 2.0
+    if bpm > 185.0 and bpm / 2.0 >= 70.0:
+        bpm /= 2.0
+    return bpm
+
+
 def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
     data = _load_mono(path)
     if data is None:
@@ -200,11 +216,10 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
     best_lag = float(lags[int(np.argmax(scores))])
     bpm = 60.0 * frame_rate / best_lag
 
-    # Corregir armónicos: preferimos un tempo musical (90..165 BPM).
-    if bpm < 90 and bpm * 2 <= 180:
-        bpm *= 2
-    elif bpm > 165 and bpm / 2 >= 70:
-        bpm /= 2
+    # Corregir octavas: la autocorrelación puede elegir un submúltiplo del
+    # pulso real (p. ej. 43 BPM para una canción de 172). Subimos/bajamos
+    # octavas hasta caer en un rango cómodo para el juego.
+    bpm = _normalize_bpm(bpm)
 
     # Fase: alinear el primer beat con los onsets más fuertes.
     period = 60.0 / bpm * frame_rate
@@ -212,11 +227,31 @@ def analyze(path: str = DEFAULT_MUSIC) -> MusicAnalysis:
     best_score, best_phase = -1.0, 0.0
     for phase in candidates:
         idx = np.arange(int(phase), len(flux), period).astype(np.int64)
+        # El redondeo de np.arange puede colar el índice final justo en len(flux).
+        idx = idx[idx < len(flux)]
+        if idx.size == 0:
+            continue
         score = float(flux[idx].sum())
         if score > best_score:
             best_score, best_phase = score, float(phase)
 
-    beat_times = np.arange(best_phase / frame_rate, duration, 60.0 / bpm, dtype=np.float32)
+    beat_times = np.arange(best_phase / frame_rate, duration,
+                           60.0 / bpm, dtype=np.float32)
+
+    # Ajuste fino: si un beat cae a menos de 40 ms de un onset real, lo
+    # pegamos al golpe. La rejilla sigue siendo regular en esencia, pero deja
+    # de arrastrar el desfase que se acumula en canciones largas.
+    if len(beat_times) and len(onset_times):
+        pos = np.searchsorted(onset_times, beat_times)
+        lo = np.clip(pos - 1, 0, len(onset_times) - 1)
+        hi = np.clip(pos, 0, len(onset_times) - 1)
+        d_lo = np.abs(beat_times - onset_times[lo])
+        d_hi = np.abs(beat_times - onset_times[hi])
+        nearest = np.where(d_lo <= d_hi, onset_times[lo], onset_times[hi])
+        dist = np.minimum(d_lo, d_hi)
+        snapped = np.where(dist <= 0.040, nearest, beat_times)
+        keep = np.concatenate(([True], np.diff(snapped) > 0.030))
+        beat_times = snapped[keep].astype(np.float32)
     print(f"[audio] {os.path.basename(path)}: {duration:.1f}s, {bpm:.1f} BPM, "
           f"{len(beat_times)} beats, {len(onset_times)} onsets")
 
@@ -257,8 +292,10 @@ def synthetic_analysis(duration: float = 157.0, bpm: float = 128.0) -> MusicAnal
 
 
 def _cache_path(path: str) -> str:
+    """Una caché por canción: varias canciones pueden compartir carpeta."""
     folder = os.path.dirname(os.path.abspath(path))
-    return os.path.join(folder, ".helltunes_analysis.npz")
+    digest = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()[:10]
+    return os.path.join(folder, f".helltunes_analysis_{digest}.npz")
 
 
 def _cache_key(path: str) -> str:

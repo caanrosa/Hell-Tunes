@@ -9,6 +9,7 @@ clímax, sin cambiar una sola línea del bucle principal.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 
@@ -117,6 +118,50 @@ class WaveAttack(Attack):
         self.boss.shoot_sound()
 
 
+class GapRingAttack(Attack):
+    """Anillo con un hueco apuntado al jugador: enseña a colocarse."""
+
+    name = "anillo roto"
+    tier = 0
+    interval = 0.80
+    duration = 1.6
+
+    def fire(self, t: float) -> None:
+        n = self.count(17)
+        base = _aim(self.boss)
+        gap = 0.50 + 0.18 * self.state.intensity
+        offset = self.boss.angle * 0.2 + self.mirror * t * 0.35
+        for i in range(n):
+            angle = offset + TAU * i / n
+            diff = (angle - base + math.pi) % TAU - math.pi
+            if abs(diff) < gap:
+                continue
+            self.boss.spawn(angle, 150 * self.speed, color=CYAN,
+                            radius=6, center=True)
+        self.boss.shoot_sound()
+
+
+class TwinFanAttack(Attack):
+    """Dos abanicos que se abren a los lados, dejando el centro estrecho."""
+
+    name = "doble abanico"
+    tier = 0
+    interval = 0.55
+    duration = 1.1
+
+    def fire(self, t: float) -> None:
+        base = _aim(self.boss)
+        n = max(2, self.count(4))
+        spread = 0.42 + 0.12 * self.state.intensity
+        for side in (-1, 1):
+            for i in range(n):
+                angle = (base + side * (0.16 + spread * i / (n - 1))
+                         + self.twist * 0.25)
+                self.boss.spawn(angle, 205 * self.speed, color=YELLOW,
+                                radius=5, style="dart")
+        self.boss.shoot_sound()
+
+
 # ---------------------------------------------------------------------------
 # Nivel 1: el patrón cambia de forma.
 # ---------------------------------------------------------------------------
@@ -177,6 +222,47 @@ class CrossBurstAttack(Attack):
             self.boss.spawn(angle, 140 * self.speed, color=ORANGE, radius=5,
                             accel=0.55, life=7, center=True)
         self.boss.shoot_sound()
+
+
+class PinwheelAttack(Attack):
+    """Molinete de cuatro brazos con curvatura alterna."""
+
+    name = "molinete"
+    tier = 1
+    interval = 0.30
+    duration = 1.5
+
+    def fire(self, t: float) -> None:
+        arms = 4
+        for k in range(arms):
+            angle = self.boss.angle + k * TAU / arms + self.mirror * t * 1.4
+            curve = (0.8 if k % 2 == 0 else -0.8) * self.mirror
+            self.boss.spawn(angle, 180 * self.speed, color=(120, 255, 220),
+                            radius=5, curve=curve, life=7, center=True)
+        self.boss.angle += 0.16
+        if int(t * 10) % 3 == 0:
+            self.boss.shoot_sound()
+
+
+class SideRainAttack(Attack):
+    """Dardos que entran desde los bordes laterales y cruzan la pantalla."""
+
+    name = "lluvia lateral"
+    tier = 1
+    interval = 0.24
+    duration = 1.4
+
+    def fire(self, t: float) -> None:
+        for _ in range(max(1, self.count(2))):
+            side = -1 if random.random() < 0.5 else 1
+            x = -18 if side < 0 else self.boss.screen_width + 18
+            y = random.uniform(40, 330)
+            angle = (0 if side < 0 else math.pi)
+            angle += random.uniform(-0.28, 0.28) + self.twist * 0.15
+            self.boss.spawn(angle, 185 * self.speed, x=x, y=y,
+                            color=(110, 200, 255), radius=5, style="dart")
+        if int(t * 12) % 3 == 0:
+            self.boss.shoot_sound()
 
 
 # ---------------------------------------------------------------------------
@@ -261,13 +347,141 @@ class DoubleRingAttack(Attack):
         self.boss.shoot_sound()
 
 
+class CurtainAttack(Attack):
+    """Cortina escalonada desde arriba, con un hueco que hay que cruzar."""
+
+    name = "cortina"
+    tier = 2
+    interval = 1.05
+    duration = 1.8
+
+    def fire(self, t: float) -> None:
+        gap_center = (self.boss.player.rect.centerx
+                      + random.uniform(-80, 80) + self.twist * 100)
+        gap_center = max(90, min(self.boss.screen_width - 90, gap_center))
+        gap = 116 - 12 * self.state.tier
+        for i, x in enumerate(range(24, self.boss.screen_width - 10, 44)):
+            if abs(x - gap_center) < gap * 0.5:
+                continue
+            y = -20 - (i % 6) * 26
+            self.boss.spawn(DOWN, 225 * self.speed, x=x, y=y,
+                            color=RED, radius=5, style="dart", life=8)
+        self.boss.shoot_sound()
+
+
+class HomingFanAttack(Attack):
+    """Abanico de orbes lentos que corrigen el rumbo, con anillo de apoyo."""
+
+    name = "perseguidores"
+    tier = 2
+    interval = 0.95
+    duration = 1.3
+
+    def fire(self, t: float) -> None:
+        base = _aim(self.boss)
+        n = max(2, self.count(3))
+        for i in range(n):
+            angle = base + (i / (n - 1) - 0.5) * 0.9
+            self.boss.spawn(angle, 130 * self.speed, color=(255, 255, 255),
+                            radius=6, homing=0.9, life=6)
+        ring = self.count(9)
+        for i in range(ring):
+            self.boss.spawn(TAU * i / ring + self.mirror * t, 170 * self.speed,
+                            color=MAGENTA, radius=4, center=True)
+        self.boss.shoot_sound()
+
+
+class StarBurstAttack(Attack):
+    """Dos anillos alternados que dibujan una estrella al cruzar."""
+
+    name = "estrella"
+    tier = 2
+    interval = 0.75
+    duration = 1.5
+
+    def fire(self, t: float) -> None:
+        n = self.count(11)
+        offset = self.boss.angle + self.mirror * t * 0.4
+        for i in range(n):
+            angle = offset + TAU * i / n
+            self.boss.spawn(angle, 190 * self.speed, color=CYAN,
+                            radius=5, center=True)
+            self.boss.spawn(angle + math.pi / n, 120 * self.speed,
+                            color=MAGENTA, radius=5, center=True)
+        self.boss.angle += 0.22
+        self.boss.shoot_sound()
+
+
+class SpiralStormAttack(Attack):
+    """Espiral densa de tres brazos con curvatura: el clímax del catálogo."""
+
+    name = "tormenta"
+    tier = 3
+    interval = 0.09
+    duration = 1.5
+
+    def fire(self, t: float) -> None:
+        arms = 3
+        for i in range(arms):
+            angle = self.boss.angle + i * TAU / arms + self.mirror * t * 2.8
+            color = (255, 90, 90) if i % 2 == 0 else (255, 220, 90)
+            self.boss.spawn(angle, 215 * self.speed, color=color, radius=4,
+                            curve=0.45 * self.mirror, center=True)
+        self.boss.angle += 0.38
+        if int(t * 20) % 5 == 0:
+            self.boss.shoot_sound()
+
+
+class CrossRainAttack(Attack):
+    """Dardos desde las esquinas superiores que se cruzan hacia el jugador."""
+
+    name = "lluvia cruzada"
+    tier = 3
+    interval = 0.30
+    duration = 1.5
+
+    def fire(self, t: float) -> None:
+        for _ in range(max(1, self.count(2))):
+            side = -1 if random.random() < 0.5 else 1
+            x = -20 if side < 0 else self.boss.screen_width + 20
+            y = random.uniform(-10, 150)
+            target_x = (self.boss.player.rect.centerx
+                        - side * random.uniform(60, 300))
+            target_y = random.uniform(480, 760)
+            angle = math.atan2(target_y - y, target_x - x)
+            self.boss.spawn(angle, 235 * self.speed, x=x, y=y,
+                            color=ORANGE, radius=5, style="dart")
+        if int(t * 10) % 3 == 0:
+            self.boss.shoot_sound()
+
+
+class WhipAttack(Attack):
+    """Látigo de balas que ondulan con fuerza de un lado a otro."""
+
+    name = "látigo"
+    tier = 3
+    interval = 0.12
+    duration = 1.4
+
+    def fire(self, t: float) -> None:
+        base = DOWN + self.mirror * 0.9 * math.sin(t * 6.5)
+        for k in range(max(1, self.count(1))):
+            angle = base + (k - 0.5) * 0.35
+            self.boss.spawn(angle, 225 * self.speed, color=(255, 120, 255),
+                            radius=5, wave_amp=50, wave_freq=2.6, life=7)
+        if int(t * 25) % 6 == 0:
+            self.boss.shoot_sound()
+
+
 BY_TIER = {
-    0: (RingAttack, FanAttack, WaveAttack),
-    1: (RingAttack, SpiralAttack, FlowerAttack, CrossBurstAttack, FanAttack),
+    0: (RingAttack, FanAttack, WaveAttack, GapRingAttack, TwinFanAttack),
+    1: (RingAttack, SpiralAttack, FlowerAttack, CrossBurstAttack, FanAttack,
+        PinwheelAttack, SideRainAttack),
     2: (SpiralAttack, FlowerAttack, CrossBurstAttack, BarrierAttack,
-        ScatterAttack, DoubleRingAttack),
-    3: (BarrierAttack, HomingCometAttack, DoubleRingAttack,
-        SpiralAttack, ScatterAttack),
+        ScatterAttack, DoubleRingAttack, CurtainAttack, HomingFanAttack,
+        StarBurstAttack),
+    3: (BarrierAttack, HomingCometAttack, DoubleRingAttack, SpiralAttack,
+        ScatterAttack, SpiralStormAttack, CrossRainAttack, WhipAttack),
 }
 
 # Cuanto más alto el tier, más patrones simultáneos (en Enemy).
@@ -277,11 +491,24 @@ SIMULTANEOUS = (1, 1, 1, 1)
 # Preferencia musical: los graves "pesan" (anillos y muros), los agudos
 # "chispean" (espirales y lluvia), los medios mantienen el resto.
 BAND_PREFERENCE = {
-    "bass": (RingAttack, BarrierAttack, CrossBurstAttack, DoubleRingAttack),
-    "high": (SpiralAttack, FanAttack, WaveAttack, ScatterAttack),
-    "mid": (FlowerAttack, HomingCometAttack),
+    "bass": (RingAttack, BarrierAttack, CrossBurstAttack, DoubleRingAttack,
+             CurtainAttack, StarBurstAttack),
+    "high": (SpiralAttack, FanAttack, WaveAttack, ScatterAttack,
+             PinwheelAttack, SideRainAttack, SpiralStormAttack,
+             CrossRainAttack),
+    "mid": (FlowerAttack, HomingCometAttack, GapRingAttack, TwinFanAttack,
+            HomingFanAttack, WhipAttack),
 }
 BAND_OF_CLASS = {cls: band for band, classes in BAND_PREFERENCE.items() for cls in classes}
+
+
+def song_seed(boss) -> int:
+    """Semilla estable a partir de la canción, para darle una firma propia."""
+    analysis = getattr(getattr(boss, "conductor", None), "analysis", None)
+    source = getattr(analysis, "source", "") or ""
+    if not source:
+        return 0
+    return int(hashlib.sha1(source.encode("utf-8")).hexdigest()[:8], 16)
 
 
 def dominant_band(state) -> str:
@@ -305,10 +532,19 @@ def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
     recent = getattr(boss, "recent_attacks", ())
     band = dominant_band(state)
 
+    # Firma de la canción: dos motivos estables del pool actual. No son
+    # patrones exclusivos; solo hacen que cada tema tenga preferencias
+    # reconocibles aunque compartan el mismo catálogo.
+    seed = song_seed(boss)
+    signatures = {options[(seed + i * 2) % len(options)]
+                  for i in range(min(2, len(options)))}
+
     last_cls = recent[-1][1] if recent else None
     weighted: list[tuple[type[Attack], float]] = []
     for cls in options:
         weight = 2.2 if BAND_OF_CLASS.get(cls) == band else 0.5
+        if cls in signatures:
+            weight *= 1.6
         # Un patrón ya activo se penaliza, pero no se prohibe: si no hubiera
         # alternativa, mejor solaparlo que repetir el inmediatamente anterior.
         if cls in active:
