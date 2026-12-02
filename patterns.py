@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import math
 import random
+from collections import Counter
 
 from config import CYAN, MAGENTA, ORANGE, PURPLE, RED, YELLOW
 
@@ -273,17 +274,19 @@ class BarrierAttack(Attack):
 
     name = "barrera"
     tier = 2
-    interval = 1.0
+    # A4: dos muros con 1.25 s de margen (antes 1.0) y algo más lentos.
+    interval = 1.25
     duration = 1.8
 
     def fire(self, t: float) -> None:
-        gap_center = self.boss.player.rect.centerx + random.uniform(-70, 70) + self.twist * 90
+        gap_center = self.boss.player.rect.centerx + random.uniform(-55, 55) + self.twist * 80
         gap_center = max(90, min(self.boss.screen_width - 90, gap_center))
-        gap = 105 - 18 * self.state.tier
+        # ``gap`` es el medio hueco: 80 px en tier 2 y 65 en tier 3.
+        gap = 110 - 15 * self.state.tier
         for x in range(30, self.boss.screen_width - 20, 42):
             if abs(x - gap_center) < gap:
                 continue
-            self.boss.spawn(DOWN, 210 * self.speed, x=x, y=-20,
+            self.boss.spawn(DOWN, 200 * self.speed, x=x, y=-20,
                             color=RED, radius=6, style="dart", life=8)
         self.boss.shoot_sound()
 
@@ -318,8 +321,10 @@ class HomingCometAttack(Attack):
     def fire(self, t: float) -> None:
         for i in range(2):
             angle = _aim(self.boss) + (i - 0.5) * 0.8 * self.mirror
-            self.boss.spawn(angle, 165 * self.speed, color=(255, 255, 255),
-                            radius=7, homing=1.1, life=7)
+            # A4: giro más suave y vida más corta; siguen presionando, pero
+            # ya no orbitan al jugador durante 7 s.
+            self.boss.spawn(angle, 155 * self.speed, color=(255, 255, 255),
+                            radius=7, homing=0.85, life=5.5)
         n = self.count(12)
         for i in range(n):
             self.boss.spawn(TAU * i / n + self.mirror * t, 195 * self.speed,
@@ -352,19 +357,21 @@ class CurtainAttack(Attack):
 
     name = "cortina"
     tier = 2
-    interval = 1.05
+    # A4: más espacio entre cortinas y menos escalones verticales.
+    interval = 1.3
     duration = 1.8
 
     def fire(self, t: float) -> None:
         gap_center = (self.boss.player.rect.centerx
-                      + random.uniform(-80, 80) + self.twist * 100)
+                      + random.uniform(-70, 70) + self.twist * 90)
         gap_center = max(90, min(self.boss.screen_width - 90, gap_center))
-        gap = 116 - 12 * self.state.tier
+        # Hueco efectivo de ~104 px en tier 2 y ~94 en tier 3.
+        gap = 124 - 10 * self.state.tier
         for i, x in enumerate(range(24, self.boss.screen_width - 10, 44)):
             if abs(x - gap_center) < gap * 0.5:
                 continue
-            y = -20 - (i % 6) * 26
-            self.boss.spawn(DOWN, 225 * self.speed, x=x, y=y,
+            y = -20 - (i % 4) * 22
+            self.boss.spawn(DOWN, 210 * self.speed, x=x, y=y,
                             color=RED, radius=5, style="dart", life=8)
         self.boss.shoot_sound()
 
@@ -382,8 +389,9 @@ class HomingFanAttack(Attack):
         n = max(2, self.count(3))
         for i in range(n):
             angle = base + (i / (n - 1) - 0.5) * 0.9
-            self.boss.spawn(angle, 130 * self.speed, color=(255, 255, 255),
-                            radius=6, homing=0.9, life=6)
+            # A4: corrección de rumbo más lenta y vida más corta.
+            self.boss.spawn(angle, 125 * self.speed, color=(255, 255, 255),
+                            radius=6, homing=0.7, life=4.5)
         ring = self.count(9)
         for i in range(ring):
             self.boss.spawn(TAU * i / ring + self.mirror * t, 170 * self.speed,
@@ -487,6 +495,84 @@ BY_TIER = {
 # Patrones que pick_attacks puede elegir en un mismo beat. La superposición
 # real viene de que cada patrón dura 1-2 s y se encadena con el siguiente.
 SIMULTANEOUS = (1, 1, 1, 1)
+
+
+# ---------------------------------------------------------------------------
+# Matriz de roles: evita combinaciones que cierran todas las salidas.
+# ---------------------------------------------------------------------------
+# Rol táctico de cada patrón. No cambia cómo dispara: solo decide con qué
+# otros patrones puede convivir sin volver la esquiva injusta.
+ROLE = {
+    RingAttack: "radial",
+    FanAttack: "aimed",
+    WaveAttack: "rain",
+    GapRingAttack: "radial",
+    TwinFanAttack: "aimed",
+    SpiralAttack: "spiral",
+    FlowerAttack: "radial",
+    CrossBurstAttack: "radial",
+    PinwheelAttack: "spiral",
+    SideRainAttack: "rain",
+    BarrierAttack: "wall",
+    ScatterAttack: "rain",
+    HomingCometAttack: "homing",
+    DoubleRingAttack: "radial",
+    CurtainAttack: "wall",
+    HomingFanAttack: "homing",
+    StarBurstAttack: "radial",
+    SpiralStormAttack: "spiral",
+    CrossRainAttack: "rain",
+    WhipAttack: "rain",
+}
+
+# Cuántos patrones de cada rol pueden estar vivos a la vez. Los muros, los
+# abanicos apuntados y los perseguidores son los que más cierran salidas.
+ROLE_CAP = {
+    "wall": 1,
+    "aimed": 1,
+    "homing": 1,
+    "rain": 2,
+    "radial": 2,
+    "spiral": 2,
+}
+
+# Pares prohibidos: un muro con un perseguidor obliga a cruzar el hueco
+# mientras algo te sigue, sin margen para corregir.
+ROLE_CONFLICT = {
+    frozenset(("wall", "homing")),
+}
+
+# Pares permitidos pero penalizados: se pueden dar, no son la norma.
+ROLE_DISCOURAGE = {
+    frozenset(("wall", "aimed")),   # el abanico empuja hacia el muro
+    frozenset(("wall", "rain")),    # la lluvia tapa el hueco
+    frozenset(("homing", "aimed")), # dos cosas apuntando a la vez
+}
+
+
+def role_of(cls: type) -> str:
+    """Rol táctico de un patrón (radial por defecto)."""
+    return ROLE.get(cls, "radial")
+
+
+def role_allows(role: str, active_roles) -> bool:
+    """True si un patrón de *role* cabe junto a los roles ya activos."""
+    counts = Counter(active_roles)
+    if counts[role] >= ROLE_CAP.get(role, 2):
+        return False
+    for other in counts:
+        if frozenset((role, other)) in ROLE_CONFLICT:
+            return False
+    return True
+
+
+def role_penalty(role: str, active_roles) -> float:
+    """Factor de peso para combinaciones permitidas pero poco deseables."""
+    penalty = 1.0
+    for other in set(active_roles):
+        if frozenset((role, other)) in ROLE_DISCOURAGE:
+            penalty *= 0.3
+    return penalty
 
 
 # Preferencia musical: los graves "pesan" (anillos y muros), los agudos
@@ -603,10 +689,13 @@ def fire_setpiece(boss, state, kind: str | None = None) -> str:
 
 
 def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
-    """Elige patrones con sesgo por banda y sin repetir los recientes."""
+    """Elige patrones con sesgo por banda, roles y sin repetir los recientes."""
     rng = rng or random
     options = list(BY_TIER[max(0, min(3, state.tier))])
     active = {type(a) for a in boss.active_attacks}
+    # A3: roles que ya están vivos. La matriz evita combinaciones que cierran
+    # todas las salidas (muro + perseguidor, dos muros, etc.).
+    active_roles = [role_of(type(a)) for a in boss.active_attacks]
     recent = getattr(boss, "recent_attacks", ())
     band = dominant_band(state)
 
@@ -617,12 +706,27 @@ def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
     signatures = {options[(seed + i * 2) % len(options)]
                   for i in range(min(2, len(options)))}
 
+    # Si el presupuesto está lleno de muros o perseguidores, este beat no
+    # lanza nada: es preferible esperar a forzar una combinación injusta.
+    allowed: list[type[Attack]] = []
+    for cls in options:
+        if role_allows(role_of(cls), active_roles):
+            allowed.append(cls)
+        else:
+            boss.role_rejected = getattr(boss, "role_rejected", 0) + 1
+    if not allowed:
+        boss.role_blocked = getattr(boss, "role_blocked", 0) + 1
+        return []
+
     last_cls = recent[-1][1] if recent else None
     weighted: list[tuple[type[Attack], float]] = []
-    for cls in options:
+    for cls in allowed:
         weight = 2.2 if BAND_OF_CLASS.get(cls) == band else 0.5
         if cls in signatures:
             weight *= 1.6
+        # Combinaciones permitidas pero poco legibles: siguen existiendo,
+        # pero dejan de ser la opción habitual.
+        weight *= role_penalty(role_of(cls), active_roles)
         # Un patrón ya activo se penaliza, pero no se prohibe: si no hubiera
         # alternativa, mejor solaparlo que repetir el inmediatamente anterior.
         if cls in active:
@@ -639,7 +743,7 @@ def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
 
     if sum(w for _, w in weighted) <= 1e-6:
         # No hay alternativa (tier con un solo patrón): se permite repetir.
-        weighted = [(cls, 1.0) for cls in options]
+        weighted = [(cls, 1.0) for cls in allowed]
 
     count = min(SIMULTANEOUS[state.tier], len(weighted))
     pool = list(weighted)
@@ -652,6 +756,8 @@ def pick_attacks(boss, state, rng: random.Random | None = None) -> list[Attack]:
             if roll <= accumulated:
                 chosen.append(cls)
                 pool.pop(i)
+                # El patrón elegido ocupa su rol en este mismo beat.
+                active_roles.append(role_of(cls))
                 break
         else:
             chosen.append(pool.pop(0)[0])

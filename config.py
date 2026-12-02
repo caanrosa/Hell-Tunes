@@ -83,6 +83,9 @@ DIFFICULTIES = {
         "tier_cap": 1,
         # Sin perseguidores enemigos: el homing queda para DIFÍCIL.
         "homing_cap": 0,
+        # Presupuesto de patrones simultáneos: cuántos ataques pueden estar
+        # vivos a la vez. Al llenarse, el jefe espera a que terminen.
+        "pattern_budget": 2,
     },
     "NORMAL": {
         "lives": 4,
@@ -96,6 +99,8 @@ DIFFICULTIES = {
         "tier_cap": 2,
         # Los perseguidores se acumulan; este tope evita que llenen la pantalla.
         "homing_cap": 10,
+        # Tres patrones vivos como máximo: picos legibles sin muro continuo.
+        "pattern_budget": 3,
     },
     "DIFÍCIL": {
         "lives": 3,
@@ -107,6 +112,8 @@ DIFFICULTIES = {
         "tier_cap": 3,
         # Los perseguidores se acumulan; este tope evita que llenen la pantalla.
         "homing_cap": 22,
+        # El clímax puede solapar hasta tres patrones, nunca más.
+        "pattern_budget": 3,
     },
 }
 DIFFICULTY_ORDER = tuple(DIFFICULTIES)
@@ -127,5 +134,9 @@ BOMB_DAMAGE = 0  # la bomba solo despeja balas: no recorta la vida del jefe
 BOSS_SIZE = (110, 84)
 BOSS_PHASE_HP = (0.66, 0.33)  # umbrales de vida para fase 2 y 3
 BOSS_TRANSITION = 1.6         # segundos de invulnerabilidad al cambiar de fase
+# Ventana de respiro: en cada grupo de 8 compases, el último no lanza
+# patrones nuevos (los que ya están vivos terminan). Solo en tier >= 2.
+RECOVERY_EVERY_BARS = 8
+RECOVERY_BAR = 7
 # Salud objetivo del jefe por fase (0..1). Útil para saltos de práctica.
 BOSS_PHASE_HEALTH_RATIO = (1.0, 0.66, 0.33)

@@ -182,6 +182,10 @@ def simulate(game: Game, index: int, difficulty: str,
         "longest_bullets": longest_bullets * DT,
         "both_seconds": frames_both * DT,
         "longest_both": longest_both * DT,
+        "pattern_budget": game.enemy.pattern_budget,
+        "recovery_seconds": game.enemy.recovery_time,
+        "role_blocked": getattr(game.enemy, "role_blocked", 0),
+        "role_rejected": getattr(game.enemy, "role_rejected", 0),
         "accent_count": game.enemy.accent_count,
         "medium_accent_count": getattr(game.enemy, "medium_accent_count", 0),
         "weak_accent_count": game.enemy.weak_accent_count,
@@ -205,7 +209,10 @@ def print_report(result: dict) -> None:
           f"{seconds:5.0f}s | tier máx {result['max_tier']} | "
           f"{tier_text}")
     print(f"          patrones: máx {result['max_active']}  media "
-          f"{result['mean_active']:.2f}  |  {hist_text}")
+          f"{result['mean_active']:.2f}  presupuesto {result['pattern_budget']}  "
+          f"respiro {result['recovery_seconds']:5.1f}s  "
+          f"roles rechazados {result['role_rejected']:3}  "
+          f"bloqueos {result['role_blocked']:3}  |  {hist_text}")
     print(f"          balas: máx {result['max_bullets']:4}  media "
           f"{result['mean_bullets']:5.1f}  |  homing máx "
           f"{result['max_homing']:2} (media {result['mean_homing']:4.1f})  "

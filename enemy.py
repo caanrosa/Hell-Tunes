@@ -39,7 +39,7 @@ class Enemy:
                  sound_manager, player, conductor=None, particles=None,
                  screen_width: int = 1200, bullet_speed_mult: float = 1.0,
                  density_mult: float = 1.0, max_tier: int = 3,
-                 homing_cap: int = 24):
+                 homing_cap: int = 24, pattern_budget: int = 2):
         self.rect = pygame.Rect(int(x), int(y), width, height)
         self.anchor_x = self.rect.centerx
         self.anchor_y = self.rect.centery
@@ -59,6 +59,11 @@ class Enemy:
         self.last_tier = 0
         # Tope de balas perseguidoras simultáneas (0 = ninguna).
         self.homing_cap = max(0, int(homing_cap))
+        # Presupuesto de patrones vivos: al llenarse no se encadenan más.
+        self.pattern_budget = max(1, int(pattern_budget))
+        # Tiempo acumulado en ventanas de recuperación (para el informe).
+        self.recovery_time = 0.0
+        self.last_recovery = False
 
         self.bullets: list[Bullet] = []
         self.active_attacks: list = []
@@ -80,6 +85,10 @@ class Enemy:
         self.medium_accent_count = 0
         self.weak_accent_count = 0
         self.setpiece_count = 0
+        # Veces que la matriz de roles bloqueó un patrón por combinación
+        # ilegible (muro + perseguidor, dos muros...). Para el informe.
+        self.role_blocked = 0
+        self.role_rejected = 0
         # Acentos fuertes: se telegrafían con un anillo y disparan poco después.
         self._accent_timer = 0.0
         self._accent_strength = 0.0
@@ -197,6 +206,11 @@ class Enemy:
             if music_state.tier > self.max_tier:
                 music_state = replace(music_state, tier=self.max_tier)
             self.last_tier = music_state.tier
+        # ``MusicState.__post_init__`` ya desactiva la recuperación si el tier
+        # efectivo (tras el recorte por dificultad) es menor que 2.
+        self.last_recovery = bool(getattr(music_state, "recovery", False))
+        if self.last_recovery:
+            self.recovery_time += dt
         self.time += dt
         self.hit_flash = max(0.0, self.hit_flash - dt)
         self.flash = max(0.0, self.flash - dt)
@@ -248,7 +262,9 @@ class Enemy:
             spawn_every = (4, 2, 1, 1)[music_state.tier]
             if (music_state.beat and music_state.beat_index != self._last_beat
                     and music_state.beat_index % spawn_every == 0
-                    and self.transition <= 0):
+                    and self.transition <= 0
+                    and not music_state.recovery
+                    and len(self.active_attacks) < self.pattern_budget):
                 for attack in pick_attacks(self, music_state, self.rng):
                     self.active_attacks.append(attack)
                     cls = type(attack)

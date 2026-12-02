@@ -98,11 +98,15 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
 2. conductor.py sigue la reproducción real (pygame.mixer.music.get_pos(),
    con reloj de respaldo) y entrega en cada frame: beat, downbeat, energía,
    intensidad 0..1, sección real de la canción, cambio de sección, frase de
-   16 compases y un "tier" de 0 a 3. También avisa con ``accent`` cuando la
-   reproducción cruza un onset real (con un pequeño cooldown para no
-   saturar) y entrega la fuerza de ese golpe en ``accent_strength``. El
-   offset de SINCRONÍA se aplica aquí: desplaza los eventos sin tocar el
-   archivo de música ni la caché.
+   16 compases y un "tier" de 0 a 3. El tier usa histéresis: sube en cuanto
+   se cruza el umbral, pero para bajar hay que caer un margen por debajo,
+   así no parpadea entre dos catálogos en los límites. Además, en cada grupo
+   de 8 compases el último es una ventana de respiro en tier 2/3: no se
+   lanzan patrones nuevos y los que están vivos terminan con calma. También
+   avisa con ``accent`` cuando la reproducción cruza un onset real (con un
+   pequeño cooldown para no saturar) y entrega la fuerza de ese golpe en
+   ``accent_strength``. El offset de SINCRONÍA se aplica aquí: desplaza los
+   eventos sin tocar el archivo de música ni la caché.
 
    Además se calculan tres bandas espectrales (graves 30-250 Hz, medios
    250-2000 Hz y agudos 2000-9000 Hz), equilibradas entre sí, que llegan al
@@ -118,6 +122,20 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    Además, cada canción tiene una "firma" estable: dos patrones del tier
    actual reciben más peso, así que cada tema desarrolla motivos
    reconocibles sin necesidad de niveles escritos a mano.
+   El jefe tiene un presupuesto de patrones vivos por dificultad (2/3/3):
+   si está lleno, espera al siguiente beat con hueco en vez de encadenar
+   otro ataque. Eso evita el muro de 5-6 patrones solapados sin quitar los
+   picos: en los clímax se ven 2-3 a la vez, no una cadena continua.
+   Además, cada patrón tiene un rol táctico (radial, apuntado, lluvia,
+   espiral, muro o perseguidor) con su propio tope de patrones vivos: un
+   muro, un apuntado, un perseguidor, dos radiales, dos lluvias y dos
+   espirales. Muro + perseguidor nunca coinciden, y muro + apuntado, muro +
+   lluvia y perseguidor + apuntado se penalizan. Si en un beat no queda
+   ninguna combinación legible, el jefe espera.
+   Los patrones de mayor riesgo están retocados: la barrera separa sus muros
+   1.25 s y ensancha el hueco; la cortina usa menos escalones verticales; y
+   los perseguidores giran más despacio (0.85 y 0.7 rad/s) y viven 5.5 y
+   4.5 s en vez de 7 y 6, así que siguen presionando sin orbitar sin fin.
    Además, cuando la intensidad supera el 28 %, cada acento por onset
    responde según su fuerza: los débiles y los medios solo pulsan
    visualmente (anillo/partículas, sin balas); solo los fuertes avisan con un
@@ -137,9 +155,10 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
 4. Enemy.py cambia de fase con la vida (3 fases, cada una limpia la pantalla
    y dispara un estallido) pero la *forma* del ataque la decide la música.
    Los patrones circulares (anillos, espirales, cruces, flores, molinetes,
-   estrellas y tormentas) nacen en el centro del sprite; los abanicos, olas,
-   cortinas y muros salen de su borde inferior; la lluvia lateral y cruzada
-   entra desde los bordes de la pantalla.
+   estrellas y tormentas) nacen en el centro del sprite; los abanicos, olas y
+   barridos salen de su borde inferior; las cortinas y muros entran desde el
+   borde superior de la pantalla; la lluvia lateral y cruzada entra desde los
+   bordes de la pantalla.
    Al recibir daño el sprite parpadea en blanco recortado a su silueta, y el
    destello del cambio de fase usa la misma silueta: nunca se pinta el
    rectángulo completo de la hitbox. El jefe se mueve en pasos de compás
@@ -153,8 +172,11 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    NORMAL llega a tier 2 (sin tormenta, lluvia cruzada, látigo ni cometas) y
    DIFÍCIL conserva todo el catálogo. Además, las balas perseguidoras tienen
    un tope simultáneo por dificultad (0 / 10 / 22): al alcanzarlo, la bala
-   sale recta en vez de acumularse. El tier real de la música se sigue
-   mostrando en la depuración; el jefe solo usa hasta su techo.
+   sale recta en vez de acumularse. El presupuesto de patrones vivos es
+   2 en FÁCIL y 3 en NORMAL/DIFÍCIL; NORMAL y DIFÍCIL tienen además la
+   ventana de respiro cada 8 compases. El tier real de la música se sigue
+   mostrando en la depuración (con el presupuesto y el aviso RESPIRO); el
+   jefe solo usa hasta su techo.
 
 MECÁNICA DE JUEGO
 -----------------
@@ -209,7 +231,9 @@ patrones, el recorte del sprite en los destellos, las opciones (volumen,
 FPS, sincronía, mute, menú, pantalla), el scrubber con su overlay, el modo
 práctica (entrada desde título y pausa, salto de fase/minuto, toggle de
 invulnerabilidad y supresión de puntuación/récords), el techo de tier por
-dificultad, el tope de perseguidores y el comportamiento de los acentos
+dificultad, el tope de perseguidores, la histéresis de tier, el presupuesto
+de patrones, la ventana de respiro, la matriz de roles, los ajustes de
+barrera/cortina/perseguidores y el comportamiento de los acentos
 medios/fuertes. Al terminar restaura tus ajustes originales. Usa
 controladores dummy de SDL, así que funciona sin pantalla ni tarjeta de
 sonido.
@@ -219,7 +243,8 @@ sonido.
 Informe de balance sin ventana: simula una o varias canciones con el jugador
 quieto e invulnerable (el jefe es inmune para que la duración sea siempre la
 misma) y mide patrones activos, balas en pantalla, perseguidores, darts,
-rachas de presión, acentos y setpieces. Con --seconds 0 simula la canción
+rachas de presión, acentos, setpieces, presupuesto/respiro y candidatos
+rechazados por la matriz de roles. Con --seconds 0 simula la canción
 completa; --json guarda las métricas para comparar antes/después de un
 cambio. No guarda récords ni modifica ajustes.
 

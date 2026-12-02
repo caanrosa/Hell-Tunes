@@ -517,7 +517,8 @@ class Game:
                            bullet_speed_mult=cfg["bullet_speed"],
                            density_mult=cfg["density"],
                            max_tier=cfg["tier_cap"],
-                           homing_cap=cfg["homing_cap"])
+                           homing_cap=cfg["homing_cap"],
+                           pattern_budget=cfg["pattern_budget"])
         self.score = 0
         self.combo = 1.0
         self.combo_timer = 0.0

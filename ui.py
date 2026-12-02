@@ -439,8 +439,10 @@ def draw_hud(screen: pygame.Surface, *, score: int, combo: float, lives: int,
         pygame.draw.line(screen, WHITE, (w * i // 4, h - 9), (w * i // 4, h - 1), 1)
 
     if debug:
+        recovery = "   RESPIRO" if getattr(boss, "last_recovery", False) else ""
         text(screen, f"FPS {fps}   balas {len(boss.bullets)}   "
              f"tier {boss.last_tier}/{boss.max_tier} (música {music.tier})   "
+             f"patrones {len(boss.active_attacks)}/{boss.pattern_budget}{recovery}   "
              f"beat {music.beat_index}   energía {music.energy:.2f}",
              22, 186, 16, YELLOW)
 

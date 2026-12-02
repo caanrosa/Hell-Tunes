@@ -343,6 +343,8 @@ def main() -> None:
         assert cfg["tier_cap"] == expected
         assert game.enemy.max_tier == expected, f"{name} no recibió su techo"
         assert game.enemy.homing_cap == cfg["homing_cap"]
+        assert game.enemy.pattern_budget == cfg["pattern_budget"], \
+            f"{name} no recibió su presupuesto de patrones"
 
         # Un estado musical de tier 3 debe recortarse al techo del nivel.
         game.enemy.update(DT, WIDTH, HEIGHT, high)
@@ -379,6 +381,161 @@ def main() -> None:
         game.enemy.update(DT, WIDTH, HEIGHT, strong)
     assert game.enemy.accent_count > 0 and game.enemy.bullets, \
         "el acento fuerte no llegó a disparar"
+
+    # ------------------------------------------------------------------
+    # A1: histéresis de tier, presupuesto de patrones y ventana de respiro.
+    # ------------------------------------------------------------------
+    from conductor import TIER_DOWN, TIER_UP, next_tier
+
+    # Dentro de la banda de histéresis el tier no cambia; fuera, sí.
+    assert next_tier(0, TIER_UP[0]) == 1
+    assert next_tier(1, TIER_UP[1] - 0.01) == 1
+    assert next_tier(1, TIER_DOWN[0] - 0.01) == 0
+    assert next_tier(2, TIER_UP[2] - 0.01) == 2
+    assert next_tier(2, TIER_UP[2]) == 3
+    assert next_tier(2, TIER_DOWN[1] - 0.01) == 1
+    assert next_tier(3, TIER_DOWN[2] + 0.01) == 3
+    assert next_tier(3, TIER_DOWN[2] - 0.01) == 2
+
+    # La recuperación solo sobrevive si el tier efectivo llega a 2.
+    assert not replace(game.conductor.state, tier=1, recovery=True).recovery
+    assert replace(game.conductor.state, tier=2, recovery=True).recovery
+
+    class _BusyAttack:
+        """Patrón vivo mínimo para llenar el presupuesto sin disparar."""
+
+        done = False
+
+        def update(self, dt: float) -> None:
+            pass
+
+    for name in ("FÁCIL", "NORMAL", "DIFÍCIL"):
+        game.difficulty_index = DIFFICULTY_ORDER.index(name)
+        game.new_run(start_state=PLAYING)
+        enemy = game.enemy
+        enemy._last_tier = enemy.max_tier
+        enemy._last_beat = -1
+        enemy.active_attacks = [_BusyAttack()
+                                for _ in range(enemy.pattern_budget)]
+        beat = replace(high, tier=enemy.max_tier, beat=True, beat_index=8,
+                       recovery=False)
+        history_before = len(enemy.attack_history)
+        enemy.update(DT, WIDTH, HEIGHT, beat)
+        assert len(enemy.active_attacks) == enemy.pattern_budget, \
+            f"{name} superó su presupuesto de patrones"
+        assert len(enemy.attack_history) == history_before, \
+            f"{name} encadenó un patrón con el presupuesto lleno"
+
+    # En el compás de respiro no se lanzan patrones nuevos.
+    for name in ("NORMAL", "DIFÍCIL"):
+        game.difficulty_index = DIFFICULTY_ORDER.index(name)
+        game.new_run(start_state=PLAYING)
+        enemy = game.enemy
+        enemy._last_tier = enemy.max_tier
+        enemy._last_beat = -1
+        enemy.active_attacks.clear()
+        recovery = replace(high, tier=enemy.max_tier, beat=True,
+                           beat_index=8, recovery=True)
+        history_before = len(enemy.attack_history)
+        enemy.update(DT, WIDTH, HEIGHT, recovery)
+        assert enemy.last_recovery is True
+        assert len(enemy.attack_history) == history_before, \
+            f"{name} encadenó patrones durante el respiro"
+
+    # ------------------------------------------------------------------
+    # A3: matriz de roles. A4: patrones de riesgo retocados.
+    # ------------------------------------------------------------------
+    import random as _random
+
+    import patterns as _patterns
+    from patterns import (BarrierAttack, CurtainAttack, HomingCometAttack,
+                          HomingFanAttack, ROLE_CAP, pick_attacks,
+                          role_allows, role_of)
+
+    # Reglas puras: topes por rol y conflictos que cierran todas las salidas.
+    assert role_of(BarrierAttack) == "wall"
+    assert role_of(CurtainAttack) == "wall"
+    assert role_of(HomingCometAttack) == "homing"
+    assert role_of(HomingFanAttack) == "homing"
+    assert ROLE_CAP["wall"] == 1 and ROLE_CAP["homing"] == 1
+    assert not role_allows("wall", ["wall"])
+    assert not role_allows("homing", ["homing"])
+    assert not role_allows("wall", ["homing"])
+    assert not role_allows("homing", ["wall"])
+    assert role_allows("radial", ["wall"])
+    assert role_allows("rain", ["wall", "radial"])
+    assert not role_allows("rain", ["rain", "rain"])
+
+    state2 = replace(high, tier=2, beat=False, downbeat=False)
+    state3 = replace(high, tier=3, beat=False, downbeat=False)
+    game.difficulty_index = DIFFICULTY_ORDER.index("NORMAL")
+    game.new_run(start_state=PLAYING)
+    enemy = game.enemy
+
+    # Con un muro vivo no se elige otro muro ni un perseguidor.
+    enemy.active_attacks = [BarrierAttack(enemy, state2)]
+    expected_rejected = sum(
+        1 for cls in _patterns.BY_TIER[2]
+        if not role_allows(role_of(cls), ["wall"]))
+    assert expected_rejected >= 3, "el pool de NORMAL no ejercita la matriz"
+    rejected_before = enemy.role_rejected
+    for seed in range(8):
+        chosen = pick_attacks(enemy, state2, _random.Random(seed))
+        assert chosen, "la matriz dejó el tier 2 sin opciones con un muro vivo"
+        assert all(role_of(type(a)) not in ("wall", "homing")
+                   for a in chosen), "la matriz permitió muro + perseguidor"
+    assert enemy.role_rejected - rejected_before == expected_rejected * 8
+
+    # Si solo quedan roles bloqueados, el beat se salta y se contabiliza.
+    saved_pool = _patterns.BY_TIER[2]
+    _patterns.BY_TIER[2] = (BarrierAttack,)
+    try:
+        before = enemy.role_blocked
+        assert pick_attacks(enemy, state2, _random.Random(0)) == []
+        assert enemy.role_blocked == before + 1
+    finally:
+        _patterns.BY_TIER[2] = saved_pool
+
+    # La integración en Enemy.update también respeta la matriz.
+    game.new_run(start_state=PLAYING)
+    enemy = game.enemy
+    enemy._last_tier = 2
+    enemy._last_beat = -1
+    enemy.active_attacks = [BarrierAttack(enemy, state2)]
+    beat2 = replace(state2, beat=True, beat_index=8)
+    enemy.update(DT, WIDTH, HEIGHT, beat2)
+    assert len(enemy.active_attacks) == 2, \
+        "el jefe no encadenó un patrón compatible con el muro"
+    assert role_of(type(enemy.active_attacks[-1])) not in ("wall", "homing")
+
+    # A4: la barrera deja más margen y la cortina menos escalones.
+    assert BarrierAttack.interval >= 1.2
+    assert CurtainAttack.interval >= 1.2
+
+    game.difficulty_index = DIFFICULTY_ORDER.index("DIFÍCIL")
+    game.new_run(start_state=PLAYING)
+    enemy = game.enemy
+
+    enemy.bullets.clear()
+    BarrierAttack(enemy, state2).fire(0.0)
+    xs = sorted(b.x for b in enemy.bullets)
+    biggest_gap = max(b - a for a, b in zip(xs, xs[1:]))
+    assert biggest_gap >= 150, "la barrera sigue teniendo un hueco demasiado justo"
+
+    enemy.bullets.clear()
+    CurtainAttack(enemy, state2).fire(0.0)
+    ys = [b.y for b in enemy.bullets]
+    assert max(ys) - min(ys) <= 90, "la cortina conserva demasiados escalones"
+
+    # Los perseguidores giran y viven menos: presión clara, no órbita eterna.
+    for attack, max_turn, max_life in ((HomingCometAttack, 0.85, 5.5),
+                                       (HomingFanAttack, 0.7, 4.5)):
+        enemy.bullets.clear()
+        attack(enemy, state3).fire(0.0)
+        homers = [b for b in enemy.bullets if b.homing]
+        assert homers, f"{attack.name} no lanzó perseguidores"
+        assert max(b.homing for b in homers) <= max_turn + 1e-9
+        assert max(b.life for b in homers) <= max_life + 1e-9
 
     # ------------------------------------------------------------------
     # Modo práctica: entrada desde título y pausa, fase, minuto e invuln.

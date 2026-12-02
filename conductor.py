@@ -14,6 +14,21 @@ from dataclasses import dataclass
 import pygame
 
 from audio_analysis import MusicAnalysis
+from config import RECOVERY_BAR, RECOVERY_EVERY_BARS
+
+# Umbrales con histéresis: subir de tier es inmediato, bajar exige un margen.
+TIER_UP = (0.32, 0.55, 0.78)
+TIER_DOWN = (0.26, 0.47, 0.68)
+
+
+def next_tier(current: int, intensity: float) -> int:
+    """Tier siguiente con histéresis (evita parpadeos en los umbrales)."""
+    tier = max(0, min(3, int(current)))
+    if tier < 3 and intensity >= TIER_UP[tier]:
+        return tier + 1
+    if tier > 0 and intensity < TIER_DOWN[tier - 1]:
+        return tier - 1
+    return tier
 
 
 @dataclass
@@ -46,6 +61,13 @@ class MusicState:
     section_change: bool = False
     phrase: int = 0
     phrase_event: bool = False
+    # Ventana de respiro: el jefe reduce la presión en vez de encadenar.
+    recovery: bool = False
+
+    def __post_init__(self) -> None:
+        # La recuperación solo tiene sentido en los tiers altos; se recalcula
+        # aquí para que un ``replace(tier=...)`` no deje un estado incoherente.
+        self.recovery = self.recovery and self.tier >= 2
 
 
 class Conductor:
@@ -71,6 +93,9 @@ class Conductor:
         # Estructura de la canción: el primer frame no cuenta como cambio.
         self._last_section_index = -1
         self._last_phrase = -1
+        # Histéresis del tier: evita que la intensidad oscile en el umbral y
+        # cambie el catálogo/ritmo de spawn varias veces por segundo.
+        self._tier = 0
         # Retardo de audio configurable (compensa la latencia del dispositivo).
         self.audio_offset = 0.0
         bass, mid, high = analysis.sample_bands(0.0)
@@ -101,10 +126,12 @@ class Conductor:
         self._last_accent_time = -1.0
         self._last_section_index = -1
         self._last_phrase = -1
+        self._tier = 0
 
     def reset(self) -> None:
         self._started = False
         self._intensity = 0.0
+        self._tier = 0
         self._scrub_time = None
         self._start_offset = 0.0
         self.start()
@@ -249,7 +276,10 @@ class Conductor:
         self._last_beat_index = beat_index
 
         intensity = self._intensity
-        tier = 0 if intensity < 0.32 else 1 if intensity < 0.55 else 2 if intensity < 0.78 else 3
+        # Histéresis: subir de tier es inmediato, bajar requiere caer por debajo
+        # del umbral anterior menos un margen. Así el catálogo no parpadea.
+        tier = next_tier(self._tier, intensity)
+        self._tier = tier
 
         # Sección real de la canción (intro, creciendo, clímax, calma, outro).
         section_index, section = self.analysis.section_at(local_time)
@@ -258,6 +288,10 @@ class Conductor:
         self._last_section_index = section_index
 
         bar = beat_index // 4
+        # Respiro musical: en cada grupo de compases, el último no lanza
+        # patrones nuevos. Los que ya están vivos terminan con calma.
+        recovery = (tier >= 2 and RECOVERY_EVERY_BARS > 0
+                    and bar % RECOVERY_EVERY_BARS == RECOVERY_BAR)
         phrase = bar // 16
         phrase_event = False
         if downbeat and phrase != self._last_phrase:
@@ -287,5 +321,6 @@ class Conductor:
             section_change=section_change,
             phrase=phrase,
             phrase_event=phrase_event,
+            recovery=recovery,
         )
         return self.state
