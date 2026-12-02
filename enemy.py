@@ -12,6 +12,7 @@ import math
 import os
 import random
 from collections import deque
+from dataclasses import replace
 
 import pygame
 
@@ -37,7 +38,8 @@ class Enemy:
     def __init__(self, x: float, y: float, width: int, height: int, max_health: int,
                  sound_manager, player, conductor=None, particles=None,
                  screen_width: int = 1200, bullet_speed_mult: float = 1.0,
-                 density_mult: float = 1.0):
+                 density_mult: float = 1.0, max_tier: int = 3,
+                 homing_cap: int = 24):
         self.rect = pygame.Rect(int(x), int(y), width, height)
         self.anchor_x = self.rect.centerx
         self.anchor_y = self.rect.centery
@@ -51,6 +53,12 @@ class Enemy:
         self.screen_width = screen_width
         self.bullet_speed_mult = bullet_speed_mult
         self.density_mult = density_mult
+        # Techo de patrones por dificultad (0..3). La música sigue marcando el
+        # tier real; el jefe solo usa hasta ``max_tier``.
+        self.max_tier = max(0, min(3, int(max_tier)))
+        self.last_tier = 0
+        # Tope de balas perseguidoras simultáneas (0 = ninguna).
+        self.homing_cap = max(0, int(homing_cap))
 
         self.bullets: list[Bullet] = []
         self.active_attacks: list = []
@@ -69,6 +77,7 @@ class Enemy:
         self._last_beat = -1
         self._last_tier = 0
         self.accent_count = 0
+        self.medium_accent_count = 0
         self.weak_accent_count = 0
         self.setpiece_count = 0
         # Acentos fuertes: se telegrafían con un anillo y disparan poco después.
@@ -107,6 +116,12 @@ class Enemy:
               y: float | None = None, center: bool = False, **kwargs) -> Bullet | None:
         if len(self.bullets) >= MAX_BULLETS:
             return None
+        # Los perseguidores se acumulan y pueden cerrar todas las salidas.
+        # Si se alcanza el tope de la dificultad, la bala sale recta.
+        if kwargs.get("homing"):
+            if (self.homing_cap <= 0
+                    or sum(1 for b in self.bullets if b.homing) >= self.homing_cap):
+                kwargs["homing"] = 0.0
         bullet = Bullet.from_angle(
             self.rect.centerx if x is None else x,
             (self.rect.centery if center else self.rect.bottom) if y is None else y,
@@ -176,6 +191,12 @@ class Enemy:
     # ------------------------------------------------------------------
     def update(self, dt: float, screen_width: int, screen_height: int, music_state=None):
         self.screen_width = screen_width
+        # Techo de dificultad: rebind local a una copia con el tier recortado.
+        # El resto del método no necesita saber que existe un límite.
+        if music_state is not None:
+            if music_state.tier > self.max_tier:
+                music_state = replace(music_state, tier=self.max_tier)
+            self.last_tier = music_state.tier
         self.time += dt
         self.hit_flash = max(0.0, self.hit_flash - dt)
         self.flash = max(0.0, self.flash - dt)
@@ -221,7 +242,9 @@ class Enemy:
 
         if music_state is not None:
             # En las partes tranquilas se ataca una vez por compás; en el
-            # clímax, en cada beat (o dos patrones a la vez).
+            # clímax, en cada beat. Un patrón dura 1-2 s, así que en los picos
+            # se solapan varios; el techo de tier limita el catálogo, no la
+            # superposición (eso se ajustará con el presupuesto de patrones).
             spawn_every = (4, 2, 1, 1)[music_state.tier]
             if (music_state.beat and music_state.beat_index != self._last_beat
                     and music_state.beat_index % spawn_every == 0
@@ -263,8 +286,9 @@ class Enemy:
                                          PHASE_COLORS[self.phase - 1],
                                          10, 150, 0.5, 3)
 
-            # Acento musical: los golpes débiles solo pulsan; los medios
-            # lanzan una micro-ráfaga y los fuertes se telegrafían antes.
+            # Acento musical: los golpes débiles y medios solo pulsan; los
+            # fuertes se telegrafían y lanzan una micro-ráfaga. Así el beat se
+            # ve, pero no se convierte en una ametralladora de balas apuntadas.
             if (music_state.accent and self.transition <= 0
                     and music_state.intensity >= 0.28
                     and len(self.bullets) < MAX_BULLETS * 0.85):
@@ -279,12 +303,16 @@ class Enemy:
                                                 self.rect.centery,
                                                 WHITE, 18, 190)
                 elif strength >= 0.22:
-                    fire_accent(self, music_state, strength)
-                    self.accent_count += 1
+                    # Acento medio: pulso visible, sin balas extra.
+                    self.medium_accent_count += 1
                     if self.particles is not None:
+                        self.particles.ring(self.rect.centerx,
+                                            self.rect.centery,
+                                            PHASE_COLORS[self.phase - 1],
+                                            12, 130)
                         self.particles.burst(self.rect.centerx, self.rect.centery,
                                              PHASE_COLORS[self.phase - 1],
-                                             3, 90, 0.22, 2.5)
+                                             3, 80, 0.20, 2.2)
                 else:
                     self.weak_accent_count += 1
                     if self.particles is not None:

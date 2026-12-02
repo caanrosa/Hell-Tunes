@@ -102,6 +102,8 @@ def main() -> None:
     assert game.conductor.state.beat_index > 50, "no se detectaron beats"
     assert game.enemy.accent_count > 0, "los onsets no dispararon acentos"
     assert game.conductor.state.accent_strength >= 0.0
+    assert game.enemy.max_tier == 1, "FÁCIL no aplicó su techo de tier"
+    assert game.enemy.homing_cap == 0, "FÁCIL no bloqueó los perseguidores"
 
     # Setpiece de sección: se agenda con aviso y dispara tras el retardo.
     game.enemy.bullets.clear()
@@ -323,6 +325,60 @@ def main() -> None:
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
     step(2)
     assert not game.player.homing
+
+    # ------------------------------------------------------------------
+    # Techo de tier y tope de homing por dificultad.
+    # ------------------------------------------------------------------
+    from dataclasses import replace
+
+    from config import DIFFICULTIES, DIFFICULTY_ORDER
+
+    high = replace(game.conductor.state, tier=3, intensity=1.0, beat=False,
+                   downbeat=False, accent=False, section_change=False,
+                   phrase_event=False)
+    for name, expected in (("FÁCIL", 1), ("NORMAL", 2), ("DIFÍCIL", 3)):
+        game.difficulty_index = DIFFICULTY_ORDER.index(name)
+        game.new_run(start_state=PLAYING)
+        cfg = DIFFICULTIES[name]
+        assert cfg["tier_cap"] == expected
+        assert game.enemy.max_tier == expected, f"{name} no recibió su techo"
+        assert game.enemy.homing_cap == cfg["homing_cap"]
+
+        # Un estado musical de tier 3 debe recortarse al techo del nivel.
+        game.enemy.update(DT, WIDTH, HEIGHT, high)
+        assert game.enemy.last_tier == expected, \
+            f"{name} usó tier {game.enemy.last_tier} en vez de {expected}"
+
+        # El tope de perseguidores se respeta; el excedente sale recto.
+        game.enemy.bullets.clear()
+        if cfg["homing_cap"] <= 0:
+            bullet = game.enemy.spawn(0.0, 100.0, homing=1.0)
+            assert bullet is not None and bullet.homing == 0.0, \
+                f"{name} permitió homing con tope 0"
+        else:
+            for _ in range(cfg["homing_cap"]):
+                game.enemy.spawn(0.0, 100.0, homing=1.0)
+            extra = game.enemy.spawn(0.0, 100.0, homing=1.0)
+            assert extra is not None and extra.homing == 0.0, \
+                f"{name} superó su tope de homing"
+
+    # Los acentos medios solo se ven; los fuertes disparan tras el aviso.
+    game.difficulty_index = DIFFICULTY_ORDER.index("DIFÍCIL")
+    game.new_run(start_state=PLAYING)
+    game.enemy.bullets.clear()
+    game.enemy._last_tier = game.enemy.max_tier  # evita el anillo de "drop"
+    medium = replace(high, accent=True, accent_strength=0.42)
+    game.enemy.update(DT, WIDTH, HEIGHT, medium)
+    assert game.enemy.medium_accent_count == 1
+    assert not game.enemy.bullets, "un acento medio disparó balas"
+
+    strong = replace(high, accent=True, accent_strength=0.9)
+    game.enemy.update(DT, WIDTH, HEIGHT, strong)
+    assert game.enemy._accent_timer > 0.0, "el acento fuerte no se telegrafió"
+    for _ in range(12):
+        game.enemy.update(DT, WIDTH, HEIGHT, strong)
+    assert game.enemy.accent_count > 0 and game.enemy.bullets, \
+        "el acento fuerte no llegó a disparar"
 
     # ------------------------------------------------------------------
     # Modo práctica: entrada desde título y pausa, fase, minuto e invuln.

@@ -515,7 +515,9 @@ class Game:
                            self.sound, self.player, conductor=self.conductor,
                            particles=self.particles, screen_width=WIDTH,
                            bullet_speed_mult=cfg["bullet_speed"],
-                           density_mult=cfg["density"])
+                           density_mult=cfg["density"],
+                           max_tier=cfg["tier_cap"],
+                           homing_cap=cfg["homing_cap"])
         self.score = 0
         self.combo = 1.0
         self.combo_timer = 0.0

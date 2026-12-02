@@ -119,9 +119,11 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    actual reciben más peso, así que cada tema desarrolla motivos
    reconocibles sin necesidad de niveles escritos a mano.
    Además, cuando la intensidad supera el 28 %, cada acento por onset
-   responde según su fuerza: los débiles solo pulsan visualmente, los medios
-   lanzan una micro-ráfaga de 2-5 balas y los fuertes avisan con un anillo y
-   disparan poco después un abanico más grande. En los cambios de sección y
+   responde según su fuerza: los débiles y los medios solo pulsan
+   visualmente (anillo/partículas, sin balas); solo los fuertes avisan con un
+   anillo y disparan poco después un abanico más grande. Entre acentos hay
+   0.45 s de cooldown para que los onsets muy seguidos no encadenen
+   micro-ráfagas. En los cambios de sección y
    cada 16 compases aparece un setpiece telegrafiado (muro con hueco, barrido
    amplio o anillo roto) elegido de forma estable por canción/sección, para
    que cada tema tenga momentos grandes y reconocibles.
@@ -146,6 +148,13 @@ CÓMO FUNCIONA LA SINCRONIZACIÓN
    La vida del jefe es 1000 en FÁCIL, 700 en NORMAL y 900 en DIFÍCIL: el
    ajuste compensa que sin teledirigido se impacta menos y mantiene la pelea
    en una duración razonable.
+   La dificultad también limita el catálogo y los perseguidores:
+   FÁCIL usa como máximo tier 1 (sin muros de tier 2/3 ni homing enemigo),
+   NORMAL llega a tier 2 (sin tormenta, lluvia cruzada, látigo ni cometas) y
+   DIFÍCIL conserva todo el catálogo. Además, las balas perseguidoras tienen
+   un tope simultáneo por dificultad (0 / 10 / 22): al alcanzarlo, la bala
+   sale recta en vez de acumularse. El tier real de la música se sigue
+   mostrando en la depuración; el jefe solo usa hasta su techo.
 
 MECÁNICA DE JUEGO
 -----------------
@@ -184,6 +193,7 @@ ESTRUCTURA
     songs.py           descubre canciones y abre la carpeta de música
     ui.py              HUD y menús
     test_smoke.py      prueba sin ventana (python test_smoke.py)
+    balance_report.py  métricas de presión de los ataques (sin ventana)
 
     assets/songs/      una canción = un nivel (MP3, OGG, WAV o FLAC)
 
@@ -196,11 +206,22 @@ aparezcan patrones, que el jefe reciba daño, los cambios de fase, la
 victoria, el game over, las bandas espectrales, las secciones y la fuerza de
 los onsets, los setpieces telegrafiados, la variedad/anti-repetición de
 patrones, el recorte del sprite en los destellos, las opciones (volumen,
-FPS, sincronía, mute, menú, pantalla), el scrubber con su overlay y el modo
+FPS, sincronía, mute, menú, pantalla), el scrubber con su overlay, el modo
 práctica (entrada desde título y pausa, salto de fase/minuto, toggle de
-invulnerabilidad y supresión de puntuación/récords). Al terminar restaura tus
-ajustes originales. Usa controladores dummy de SDL, así que funciona sin
-pantalla ni tarjeta de sonido.
+invulnerabilidad y supresión de puntuación/récords), el techo de tier por
+dificultad, el tope de perseguidores y el comportamiento de los acentos
+medios/fuertes. Al terminar restaura tus ajustes originales. Usa
+controladores dummy de SDL, así que funciona sin pantalla ni tarjeta de
+sonido.
+
+    python balance_report.py --difficulty normal --song all --seconds 60
+
+Informe de balance sin ventana: simula una o varias canciones con el jugador
+quieto e invulnerable (el jefe es inmune para que la duración sea siempre la
+misma) y mide patrones activos, balas en pantalla, perseguidores, darts,
+rachas de presión, acentos y setpieces. Con --seconds 0 simula la canción
+completa; --json guarda las métricas para comparar antes/después de un
+cambio. No guarda récords ni modifica ajustes.
 
 IDEAS FUTURAS
 -------------

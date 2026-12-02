@@ -484,7 +484,8 @@ BY_TIER = {
         ScatterAttack, SpiralStormAttack, CrossRainAttack, WhipAttack),
 }
 
-# Cuanto más alto el tier, más patrones simultáneos (en Enemy).
+# Patrones que pick_attacks puede elegir en un mismo beat. La superposición
+# real viene de que cada patrón dura 1-2 s y se encadena con el siguiente.
 SIMULTANEOUS = (1, 1, 1, 1)
 
 

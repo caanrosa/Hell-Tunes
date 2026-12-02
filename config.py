@@ -78,6 +78,11 @@ DIFFICULTIES = {
         "density": 0.70,
         "graze_radius": 26,
         "player_speed": 330,
+        # Techo musical: FÁCIL no desbloquea los patrones de tier 2/3.
+        # Además reduce la cadencia a un patrón cada 2 beats en los picos.
+        "tier_cap": 1,
+        # Sin perseguidores enemigos: el homing queda para DIFÍCIL.
+        "homing_cap": 0,
     },
     "NORMAL": {
         "lives": 4,
@@ -86,6 +91,11 @@ DIFFICULTIES = {
         "density": 1.00,
         "graze_radius": 20,
         "player_speed": 350,
+        # NORMAL llega a los patrones de tier 2, pero no al catálogo de tier 3
+        # (tormenta, lluvia cruzada, látigo, cometas). DIFÍCIL conserva todo.
+        "tier_cap": 2,
+        # Los perseguidores se acumulan; este tope evita que llenen la pantalla.
+        "homing_cap": 10,
     },
     "DIFÍCIL": {
         "lives": 3,
@@ -94,6 +104,9 @@ DIFFICULTIES = {
         "density": 1.35,
         "graze_radius": 16,
         "player_speed": 360,
+        "tier_cap": 3,
+        # Los perseguidores se acumulan; este tope evita que llenen la pantalla.
+        "homing_cap": 22,
     },
 }
 DIFFICULTY_ORDER = tuple(DIFFICULTIES)

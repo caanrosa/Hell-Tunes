@@ -208,7 +208,9 @@ class Conductor:
             else:
                 lo = bisect.bisect_right(onsets, prev)
                 hi = bisect.bisect_right(onsets, local_time)
-                if hi > lo and local_time - self._last_accent_time >= 0.22:
+                # 0.45 s entre acentos: los onsets muy seguidos ya no encadenan
+                # micro-ráfagas (el pulso visual lo pone el jefe igualmente).
+                if hi > lo and local_time - self._last_accent_time >= 0.45:
                     accent = True
                     self._last_accent_time = local_time
                     strengths = self.analysis.onset_strength
