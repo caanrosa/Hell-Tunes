@@ -17,13 +17,14 @@ CONTROLES
     Z o ESPACIO ............. disparar (mantener pulsado)
     SHIFT ................... concentrar: va más despacio y muestra el hitbox
     X o CTRL IZQUIERDO ...... bomba: limpia balas (no daña al jefe)
-    P o ESC ................. pausa
+    P o ESC ................. pausa / reanudar
     M ....................... silenciar / reactivar
-    F ....................... pantalla completa / ventana
+    F11 ..................... pantalla completa / ventana
     O ....................... opciones (volúmen, FPS y pantalla)
     Q ....................... volver al menú desde la pausa
     ESC ..................... salir del juego desde el menú
-    F3 ...................... depuración + scrubber
+    TAB ..................... depuración + scrubber (F o F3 también valen)
+    P (en el título) ........ abrir el modo práctica
     C ....................... teledirigido ON/OFF (solo en FÁCIL)
     IZQUIERDA/DERECHA ....... elegir dificultad en el título
     ENTER / ESPACIO / Z ..... abrir la lista de niveles en el título
@@ -33,14 +34,33 @@ CONTROLES
     IZQUIERDA/DERECHA ....... cambiar de canción (nivel)
     ARRIBA/ABAJO ............ cambiar de dificultad
     ENTER / ESPACIO / Z ..... jugar el nivel seleccionado
+    P ....................... abrir el modo práctica
     R ....................... releer la carpeta de canciones
     ESC ..................... volver al título
     Botón ABRIR CARPETA ..... abre assets/songs en el explorador
 
-    Con F3 activo (durante la partida), teclas numéricas —sin modificadores—:
+    Con TAB activo (durante la partida), teclas numéricas —sin modificadores—:
     1 / 2 ................... saltar 1 beat hacia atrás / adelante
     3 / 4 ................... saltar 5 segundos hacia atrás / adelante
     L o 0 ................... reanudar la reproducción desde ese punto
+    Mantén 1/2/3/4 ......... el salto se repite solo mientras la tecla siga pulsada
+
+    MODO PRÁCTICA
+    -------------
+    Se abre con P desde el título, la lista de niveles o la pausa. Permite
+    elegir la fase del jefe y el minuto de la canción para practicar un
+    fragmento concreto, sin puntuación ni récords.
+
+    En el panel de práctica: ↑/↓ elige la fila, ←/→ ajusta (fase 1-3, minuto
+    en pasos de 10 s, invulnerabilidad ON/OFF) y ENTER/ESC empieza o vuelve.
+
+    Ya dentro de la práctica (partida o pausa):
+    1 / 2 / 3 ............... saltar a la fase 1, 2 o 3 del jefe
+    [ / ] ................... retroceder / avanzar 10 s (mantén para repetir)
+    I ....................... invulnerabilidad ON/OFF
+    P ....................... reabrir el panel de práctica
+    La práctica nunca suma puntos ni escribe en el archivo de récords; el HUD
+    y la pantalla de resultados lo indican con la etiqueta PRÁCTICA.
 
 OPCIONES
 --------
@@ -176,13 +196,14 @@ aparezcan patrones, que el jefe reciba daño, los cambios de fase, la
 victoria, el game over, las bandas espectrales, las secciones y la fuerza de
 los onsets, los setpieces telegrafiados, la variedad/anti-repetición de
 patrones, el recorte del sprite en los destellos, las opciones (volumen,
-FPS, sincronía, mute, menú, pantalla) y el scrubber con su overlay. Al
-terminar restaura tus ajustes originales. Usa controladores dummy de SDL,
-así que funciona sin pantalla ni tarjeta de sonido.
+FPS, sincronía, mute, menú, pantalla), el scrubber con su overlay y el modo
+práctica (entrada desde título y pausa, salto de fase/minuto, toggle de
+invulnerabilidad y supresión de puntuación/récords). Al terminar restaura tus
+ajustes originales. Usa controladores dummy de SDL, así que funciona sin
+pantalla ni tarjeta de sonido.
 
 IDEAS FUTURAS
 -------------
-- Modo práctica accesible desde el título y desde la pausa.
 - Un segundo jefe con identidad propia (forma y patrones distintos).
 - Editor de niveles y guardado de mapas de beats por canción.
 - Más jefes con patrones temáticos y powers-ups.

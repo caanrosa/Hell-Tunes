@@ -149,6 +149,9 @@ class Conductor:
         """Suelta el reloj manual y vuelve a seguir la reproducción real."""
         position = self._scrub_time or 0.0
         self._scrub_time = None
+        # La reproducción se reinicia en ``position`` con un offset nuevo:
+        # los bucles anteriores ya no cuentan para el reloj.
+        self._loops = 0
         self._last_pos = -1.0  # evita contar el salto como un bucle
         self._last_beat_index = -1
         self._last_half = -1

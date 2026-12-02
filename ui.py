@@ -69,7 +69,7 @@ def draw_title(screen: pygame.Surface, difficulty: str, best: int, t: float) -> 
          h // 2 + 166, 19, CYAN, "center", True)
     text(screen, "Flechas / WASD: mover     Z / ESPACIO: disparar     SHIFT: concentrar     X: bomba",
          w // 2, h - 92, 19, WHITE, "center")
-    text(screen, "O: opciones     P: práctica     M: silenciar     F11: pantalla     F: depurar     ESC: salir",
+    text(screen, "O: opciones     P: práctica     M: silenciar     F11: pantalla     TAB: depurar     ESC: salir",
          w // 2, h - 60, 17, (150, 150, 185), "center")
     if best:
         text(screen, f"MEJOR PUNTUACIÓN  {best:,}", w // 2, h - 28, 17, ORANGE, "center")
@@ -149,7 +149,7 @@ def draw_level_select(screen: pygame.Surface, titles: list[str], index: int,
     pygame.draw.rect(screen, CYAN, button, 2, border_radius=10)
     text(screen, "ABRIR CARPETA", button.centerx, button.centery,
          22, CYAN, "center", True)
-    text(screen, "← → nivel     ↑ ↓ dificultad     ENTER jugar     R actualizar     ESC volver",
+    text(screen, "← → nivel     ↑ ↓ dificultad     ENTER jugar     P práctica     R actualizar     ESC volver",
          w // 2, h - 76, 18, (180, 185, 220), "center")
 
 
@@ -173,8 +173,8 @@ def draw_pause(screen: pygame.Surface, practice: bool = False) -> None:
             "O ................ opciones (volumen, FPS, pantalla)",
             "Q ................ volver al menú principal",
             "M / F11 .......... silenciar / pantalla completa",
-            "F ................ depuración (F3 alias)",
-            "1/2/3/4 .......... recorrer la canción (con F)",
+            "TAB .............. depuración (F3 alias)",
+            "1/2/3/4 .......... recorrer la canción (con TAB)",
         ]
     panel(screen, "PAUSA", lines, CYAN)
 
@@ -249,11 +249,11 @@ def draw_practice_overlay(screen: pygame.Surface, *, music, phase: int,
     overlay.fill((6, 5, 18, 145))
     screen.blit(overlay, box.topleft)
     pygame.draw.rect(screen, CYAN, box, 1, border_radius=8)
-    text(screen, f"PRÁCTICA · FASE {phase}/3 · {_clock(music.time % music.duration)}",
+    text(screen, f"PRÁCTICA · FASE {phase}/3 · {_clock(music.time % max(music.duration, 1.0))}",
          box.left + 14, box.top + 8, 15, CYAN, bold=True)
     text(screen, "1/2/3 fase    [ ] ±10 s    I invuln",
          box.left + 14, box.top + 30, 14, (185, 190, 225))
-    status = "INVULNERABLE" if invulnerable else "F debug    P pausa"
+    status = "INVULNERABLE" if invulnerable else "TAB depurar    P pausa"
     text(screen, status, box.left + 14, box.top + 50, 14,
          GREEN if invulnerable else (150, 155, 190), bold=invulnerable)
 
@@ -460,7 +460,8 @@ def draw_scrubber(screen: pygame.Surface, music, scrubbing: bool) -> None:
     screen.blit(overlay, box.topleft)
     pygame.draw.rect(screen, accent, box, 1, border_radius=8)
 
-    progress = (music.time % music.duration) / max(music.duration, 1.0)
+    duration = max(music.duration, 1.0)
+    progress = (music.time % duration) / duration
     pygame.draw.rect(screen, (50, 50, 74), (x, y, bar_w, 8))
     pygame.draw.rect(screen, accent, (x, y, int(bar_w * progress), 8))
     for i in range(1, 16):
@@ -469,11 +470,11 @@ def draw_scrubber(screen: pygame.Surface, music, scrubbing: bool) -> None:
     marker = x + bar_w * progress
     pygame.draw.line(screen, WHITE, (marker, y - 5), (marker, y + 13), 2)
 
-    text(screen, f"{_clock(music.time % music.duration)} / {_clock(music.duration)}"
+    text(screen, f"{_clock(music.time % duration)} / {_clock(duration)}"
          f"   beat {music.beat_index}   compás {music.bar}   tier {music.tier}"
          f"   {music.section}   frase {music.phrase}"
          f"   G {music.bass:.2f}  M {music.mid:.2f}  A {music.high:.2f}",
          x, y - 24, 14, WHITE)
     hint = ("1/2 ±1 beat   3/4 ±5 s (mantén)   L reanudar" if scrubbing
-            else "F: depuración   1/2 ±1 beat   3/4 ±5 s")
+            else "TAB: depuración   1/2 ±1 beat   3/4 ±5 s")
     text(screen, hint, x, y + 14, 13, accent if scrubbing else (170, 175, 210))

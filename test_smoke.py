@@ -269,7 +269,7 @@ def main() -> None:
     step(2)
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
     step(2)
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F3))
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB))
     step(2)
     assert game.debug
     beat_len = 60.0 / game.analysis.bpm
@@ -285,6 +285,24 @@ def main() -> None:
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_l))
     step(2)
     assert not game.conductor.scrubbing, "L no reanudó el reloj"
+
+    # Auto-repetición: mantener 2 hace que el salto de beat se repita solo.
+    game.debug = True
+    hold_before = game.conductor.state.time
+    keys[pygame.K_2] = True
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_2, mod=0))
+    step(1)
+    first_jump = game.conductor.state.time
+    assert abs((first_jump - hold_before) - beat_len) < 0.5, \
+        "el primer salto con 2 no fue de un beat"
+    step(40)  # ~0.67 s: supera el retardo y repite varias veces
+    keys[pygame.K_2] = False
+    step(1)
+    assert game.conductor.state.time > first_jump + beat_len * 2, \
+        "mantener 2 no repitió el salto automáticamente"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_l))
+    step(2)
+    assert not game.conductor.scrubbing
 
     # Pantalla completa y vuelta a ventana con resolución del escritorio.
     game.set_display_mode(True)
@@ -314,6 +332,7 @@ def main() -> None:
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
     step(2)
     assert game.state == PRACTICE_MENU, "P no abrió la práctica desde el título"
+    game.draw(60)  # el panel de práctica debe dibujarse sin errores
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
     step(2)
     assert game.state == TITLE
@@ -356,6 +375,10 @@ def main() -> None:
     clock[0] = game.practice_time
     step(3)
     assert game.practice_time >= 39.5, "la práctica no arrancó en el minuto elegido"
+    game.draw(60)  # overlay de práctica + HUD con etiqueta PRÁCTICA
+    game.state = PAUSED
+    game.draw(60)  # panel de pausa en modo práctica
+    game.state = PLAYING
 
     # La práctica no suma puntos ni daña al jugador si está invulnerable.
     game.score = 0
@@ -391,12 +414,25 @@ def main() -> None:
     clock[0] = game.practice_time
     step(1)
 
-    # F alterna la depuración (F3 queda como alias).
-    game.debug = False
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f))
+    # Mantener ] repite el salto de 10 s sin recargar la pista en cada paso.
+    hold_start = game.practice_time
+    keys[pygame.K_RIGHTBRACKET] = True
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHTBRACKET))
     step(1)
-    assert game.debug, "F no activó la depuración"
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f))
+    step(30)  # supera el retardo y encadena varios pasos de 10 s
+    assert game.practice_time > hold_start + 10.0, \
+        "mantener ] no repitió el salto de minuto"
+    keys[pygame.K_RIGHTBRACKET] = False
+    step(2)
+    assert not game.conductor.scrubbing, " ] no reanudó la música al soltar"
+    clock[0] = game.practice_time
+
+    # TAB alterna la depuración (F3 queda como alias).
+    game.debug = False
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB))
+    step(1)
+    assert game.debug, "TAB no activó la depuración"
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB))
     step(1)
     assert not game.debug
 

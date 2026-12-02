@@ -121,7 +121,7 @@ class Game:
         self.sound.play_music(self.song_path)
         print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F11")
         print("[juego] ENTER en el título abre la lista de niveles; P abre práctica")
-        print("[juego] F depuración: 1/2 ±1 beat, 3/4 ±5 s (mantén), L reanudar")
+        print("[juego] TAB depuración: 1/2 ±1 beat, 3/4 ±5 s (mantén), L reanudar")
         print("[juego] práctica: 1/2/3 fase, [ ] ±10 s, I invulnerable")
 
     # ------------------------------------------------------------------
@@ -280,7 +280,6 @@ class Game:
             self.practice_phase = self.enemy.phase if self.enemy is not None else 1
             self.practice_invulnerable = (
                 bool(self.player.invulnerable) if self.player is not None else True)
-            self.sound.pause_music(True)
         elif not self.practice_mode:
             self.practice_time = 0.0
             self.practice_phase = 1
@@ -288,13 +287,9 @@ class Game:
         self.state = PRACTICE_MENU
 
     def close_practice_menu(self) -> None:
+        # La música la gestiona cada pantalla: en pausa sigue detenida y en el
+        # título/lista sigue sonando, igual que al abrir/cerrar opciones.
         self.state = self.practice_return
-        if self.state == PAUSED and self.conductor is not None:
-            # Si se abrió desde pausa, la música sigue detenida.
-            self.sound.pause_music(True)
-        elif self.state == TITLE:
-            self.sound.pause_music(False)
-            self.sound.play_music(self.song_path)
 
     def adjust_practice_option(self, direction: int) -> None:
         row = PRACTICE_ROWS[self.practice_menu_index]
@@ -367,6 +362,23 @@ class Game:
         target = max(0.0, min(self._duration() - 0.5, float(seconds)))
         self.conductor.seek(target)
         self.resume_scrub()
+        self.practice_time = target
+        if self.enemy is not None:
+            self.enemy.clear_bullets()
+            self.enemy._last_beat = -1
+
+    def _nudge_practice(self, delta: float) -> None:
+        """Desplaza el minuto sin recargar la pista (auto-repetición de [ ]).
+
+        La música se detiene durante el desplazamiento y se reanuda al soltar
+        la tecla; así mantener pulsado no recarga el archivo en cada paso.
+        """
+        if not self.practice_mode:
+            return
+        target = max(0.0, min(self._duration() - 0.5,
+                              self.practice_time + delta))
+        self.conductor.seek(target)
+        self.sound.stop_music()
         self.practice_time = target
         if self.enemy is not None:
             self.enemy.clear_bullets()
@@ -453,7 +465,7 @@ class Game:
         self.new_run(start_state=PLAYING)
 
     # ------------------------------------------------------------------
-    # Scrubber de depuración (F / F3)
+    # Scrubber de depuración (TAB / F3)
     # ------------------------------------------------------------------
     def scrub(self, delta: float) -> None:
         """Salta en la canción y limpia las balas para ver solo el nuevo patrón."""
@@ -585,12 +597,14 @@ class Game:
                         else pygame.K_LEFTBRACKET)
             if not keys[hold_key]:
                 self._minute_hold_dir = 0
+                if self.conductor.scrubbing:
+                    # Soltar el corchete reanuda la música en el punto elegido.
+                    self.resume_scrub()
             else:
                 self._minute_hold_timer -= dt
                 if self._minute_hold_timer <= 0.0:
                     self._minute_hold_timer += 0.14
-                    self.seek_practice(self.conductor.state.time
-                                       + 10.0 * self._minute_hold_dir)
+                    self._nudge_practice(10.0 * self._minute_hold_dir)
         else:
             self._minute_hold_dir = 0
 
@@ -615,8 +629,8 @@ class Game:
                 continue
             key = event.key
 
-            # Teclas globales. F es depuración; F11, pantalla completa.
-            if key in (pygame.K_f, pygame.K_F3):
+            # Teclas globales. TAB (o F/F3) abre depuración; F11, pantalla completa.
+            if key in (pygame.K_TAB, pygame.K_F3, pygame.K_f):
                 self.debug = not self.debug
                 if not self.debug:
                     self._scrub_hold_key = None
@@ -962,7 +976,8 @@ class Game:
                      debug=self.debug, fps=fps, practice=self.practice_mode,
                      invulnerable=self.player.invulnerable,
                      homing=(self.player.homing if self.difficulty_name == "FÁCIL" else None))
-            if self.practice_mode and self.state in (PLAYING, PAUSED):
+            if (self.practice_mode and self.state in (PLAYING, PAUSED)
+                    and not self.debug):
                 draw_practice_overlay(self.frame, music=music,
                                       phase=self.enemy.phase,
                                       invulnerable=self.player.invulnerable)
