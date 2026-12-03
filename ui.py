@@ -161,7 +161,7 @@ def draw_pause(screen: pygame.Surface, practice: bool = False) -> None:
             "R ................ reiniciar desde el punto elegido",
             "I ................ invulnerabilidad ON/OFF",
             "1 / 2 / 3 ........ fase del jefe",
-            "[ / ] ............ ±10 s en la canción",
+            ", / . ............ ±10 s en la canción",
             "O ................ opciones",
             "Q ................ menú principal",
         ]
@@ -251,7 +251,7 @@ def draw_practice_overlay(screen: pygame.Surface, *, music, phase: int,
     pygame.draw.rect(screen, CYAN, box, 1, border_radius=8)
     text(screen, f"PRÁCTICA · FASE {phase}/3 · {_clock(music.time % max(music.duration, 1.0))}",
          box.left + 14, box.top + 8, 15, CYAN, bold=True)
-    text(screen, "1/2/3 fase    [ ] ±10 s    I invuln",
+    text(screen, "1/2/3 fase    , . ±10 s    I invuln",
          box.left + 14, box.top + 30, 14, (185, 190, 225))
     status = "INVULNERABLE" if invulnerable else "TAB depurar    P pausa"
     text(screen, status, box.left + 14, box.top + 50, 14,

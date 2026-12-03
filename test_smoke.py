@@ -572,6 +572,46 @@ def main() -> None:
     game.practice_time = 30.0
     game.adjust_practice_option(1)
     assert abs(game.practice_time - 40.0) < 1e-6, "el minuto no avanzó 10 s"
+
+    # Mantener →/← en MINUTO repite el salto; en FASE no debe repetirse.
+    game.practice_menu_index = 0
+    game.practice_phase = 1
+    keys[pygame.K_RIGHT] = True
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+    step(1)
+    first_phase = game.practice_phase
+    step(30)
+    keys[pygame.K_RIGHT] = False
+    step(2)
+    assert first_phase == 2 and game.practice_phase == 2, \
+        "mantener → repitió el cambio de fase"
+
+    game.practice_menu_index = 1
+    game.practice_time = 10.0
+    keys[pygame.K_RIGHT] = True
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+    step(1)
+    assert game.practice_time >= 19.5, "→ no movió el minuto"
+    hold_from = game.practice_time
+    step(30)
+    assert game.practice_time > hold_from + 9.0, \
+        "mantener → no repitió el salto de minuto"
+    keys[pygame.K_RIGHT] = False
+    step(2)
+    stopped = game.practice_time
+    step(10)
+    assert abs(game.practice_time - stopped) < 1e-6, \
+        "soltar → no detuvo la repetición"
+
+    keys[pygame.K_LEFT] = True
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT))
+    step(30)
+    keys[pygame.K_LEFT] = False
+    step(2)
+    assert 0.0 <= game.practice_time <= game._duration() - 1.0
+    game.practice_phase = 2
+    game.practice_time = 40.0
+
     game.practice_menu_index = 2
     game.practice_invulnerable = False
     game.adjust_practice_option(1)
@@ -621,24 +661,47 @@ def main() -> None:
         assert game.enemy.phase == expected, f"la tecla {key} no puso la fase {expected}"
 
     before_time = game.practice_time
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHTBRACKET))
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_PERIOD))
     game.handle_events()
-    assert game.practice_time >= before_time + 9.0, " ] no saltó 10 s"
+    assert game.practice_time >= before_time + 9.0, " . no saltó 10 s"
     clock[0] = game.practice_time
     step(1)
 
-    # Mantener ] repite el salto de 10 s sin recargar la pista en cada paso.
+    # La coma retrocede 10 s con el mismo límite de la canción.
+    forward_time = game.practice_time
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_COMMA))
+    game.handle_events()
+    assert game.practice_time <= forward_time - 9.0, " , no retrocedió 10 s"
+    clock[0] = game.practice_time
+    step(1)
+
+    # Mantener . repite el salto de 10 s sin recargar la pista en cada paso.
     hold_start = game.practice_time
-    keys[pygame.K_RIGHTBRACKET] = True
-    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHTBRACKET))
+    keys[pygame.K_PERIOD] = True
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_PERIOD))
     step(1)
     step(30)  # supera el retardo y encadena varios pasos de 10 s
     assert game.practice_time > hold_start + 10.0, \
-        "mantener ] no repitió el salto de minuto"
-    keys[pygame.K_RIGHTBRACKET] = False
+        "mantener . no repitió el salto de minuto"
+    keys[pygame.K_PERIOD] = False
     step(2)
-    assert not game.conductor.scrubbing, " ] no reanudó la música al soltar"
+    assert not game.conductor.scrubbing, " . no reanudó la música al soltar"
     clock[0] = game.practice_time
+
+    # Reabrir el panel desde una práctica pausada no debe sobrescribir el
+    # minuto que se acaba de elegir con ←/→.
+    game.state = PAUSED
+    game.open_practice_menu(PAUSED)
+    game.practice_menu_index = 1
+    game.practice_time = 20.0
+    game.adjust_practice_option(1)
+    assert abs(game.practice_time - 30.0) < 1e-6
+    step(2)
+    assert abs(game.practice_time - 30.0) < 1e-6, \
+        "el panel de práctica sobrescribió el minuto elegido"
+    game.close_practice_menu()
+    game.state = PLAYING
+    step(1)
 
     # TAB alterna la depuración (F3 queda como alias).
     game.debug = False

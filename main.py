@@ -97,11 +97,14 @@ class Game:
         self.practice_invulnerable = True
         self.practice_menu_index = 0
         self.practice_return = TITLE
-        # Auto-repetición al mantener 1/2/3/4 (debug) o [ ] (minuto).
+        # Auto-repetición al mantener 1/2/3/4 (debug), coma/punto (minuto)
+        # o ←/→ sobre la fila MINUTO del panel de práctica.
         self._scrub_hold_key: int | None = None
         self._scrub_hold_timer = 0.0
         self._minute_hold_dir = 0
         self._minute_hold_timer = 0.0
+        self._menu_hold_dir = 0
+        self._menu_hold_timer = 0.0
         self.elapsed = 0.0
         self.shake = 0.0
         self.flash = 0.0
@@ -122,7 +125,7 @@ class Game:
         print("[juego] controles: flechas/WASD, Z/ESPACIO, SHIFT, X, P, O, Q, M, F, F11")
         print("[juego] ENTER en el título abre la lista de niveles; P abre práctica")
         print("[juego] TAB depuración: 1/2 ±1 beat, 3/4 ±5 s (mantén), L reanudar")
-        print("[juego] práctica: 1/2/3 fase, [ ] ±10 s, I invulnerable")
+        print("[juego] práctica: 1/2/3 fase, coma/punto ±10 s, I invulnerable")
 
     # ------------------------------------------------------------------
     # Persistencia y partida
@@ -275,6 +278,9 @@ class Game:
         """
         self.practice_return = return_state
         self.practice_menu_index = 0
+        self._menu_hold_dir = 0
+        self._scrub_hold_key = None
+        self._minute_hold_dir = 0
         if return_state == PAUSED and self.conductor is not None:
             self.practice_time = self.conductor.state.time % max(self._duration(), 0.001)
             self.practice_phase = self.enemy.phase if self.enemy is not None else 1
@@ -289,7 +295,16 @@ class Game:
     def close_practice_menu(self) -> None:
         # La música la gestiona cada pantalla: en pausa sigue detenida y en el
         # título/lista sigue sonando, igual que al abrir/cerrar opciones.
+        self._menu_hold_dir = 0
         self.state = self.practice_return
+
+    def _begin_menu_hold(self, direction: int) -> None:
+        """Activa la repetición de ←/→ solo en la fila MINUTO del panel."""
+        if PRACTICE_ROWS[self.practice_menu_index] == "time":
+            self._menu_hold_dir = direction
+            self._menu_hold_timer = 0.35
+        else:
+            self._menu_hold_dir = 0
 
     def adjust_practice_option(self, direction: int) -> None:
         row = PRACTICE_ROWS[self.practice_menu_index]
@@ -312,6 +327,9 @@ class Game:
 
     def start_practice(self) -> None:
         """Inicia una sesión de práctica sin tocar récords ni puntuación."""
+        self._menu_hold_dir = 0
+        self._scrub_hold_key = None
+        self._minute_hold_dir = 0
         if not self.level_paths:
             self.new_run()
             return
@@ -368,7 +386,7 @@ class Game:
             self.enemy._last_beat = -1
 
     def _nudge_practice(self, delta: float) -> None:
-        """Desplaza el minuto sin recargar la pista (auto-repetición de [ ]).
+        """Desplaza el minuto sin recargar la pista (auto-repetición de , .).
 
         La música se detiene durante el desplazamiento y se reanuda al soltar
         la tecla; así mantener pulsado no recarga el archivo en cada paso.
@@ -563,12 +581,11 @@ class Game:
     # ------------------------------------------------------------------
     def _scrub_spec(self, key: int) -> tuple[bool, float]:
         """Devuelve (hacia_atrás, segundos) para una tecla de scrub."""
-        if key in (pygame.K_1, pygame.K_2,
-                   pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+        if key in (pygame.K_1, pygame.K_2, pygame.K_COMMA, pygame.K_PERIOD):
             step = 60.0 / max(self.analysis.bpm, 1.0)
         else:
             step = 5.0
-        backwards = key in (pygame.K_1, pygame.K_3, pygame.K_LEFTBRACKET)
+        backwards = key in (pygame.K_1, pygame.K_3, pygame.K_COMMA)
         return backwards, step
 
     def _begin_scrub_hold(self, key: int) -> None:
@@ -578,12 +595,34 @@ class Game:
         self._scrub_hold_timer = 0.35
 
     def _update_holds(self, dt: float) -> None:
-        """Auto-repetición al mantener las teclas de scrub o de minuto."""
+        """Auto-repetición al mantener scrub, minuto o ←/→ en el panel."""
+        keys = pygame.key.get_pressed()
+
+        # En el panel de práctica solo se repite la fila MINUTO. La fase usa
+        # pulsaciones sueltas para que no parpadee entre 1 y 3.
+        if self.state == PRACTICE_MENU:
+            self._scrub_hold_key = None
+            self._minute_hold_dir = 0
+            if self._menu_hold_dir:
+                if PRACTICE_ROWS[self.practice_menu_index] != "time":
+                    self._menu_hold_dir = 0
+                else:
+                    hold_key = (pygame.K_RIGHT if self._menu_hold_dir > 0
+                                else pygame.K_LEFT)
+                    if not keys[hold_key]:
+                        self._menu_hold_dir = 0
+                    else:
+                        self._menu_hold_timer -= dt
+                        if self._menu_hold_timer <= 0.0:
+                            self._menu_hold_timer += 0.13
+                            self.adjust_practice_option(self._menu_hold_dir)
+            return
+        self._menu_hold_dir = 0
+
         if self.state not in (PLAYING, PAUSED):
             self._scrub_hold_key = None
             self._minute_hold_dir = 0
             return
-        keys = pygame.key.get_pressed()
 
         if self._scrub_hold_key is not None:
             if not keys[self._scrub_hold_key]:
@@ -596,12 +635,12 @@ class Game:
                     self.scrub(-step if backwards else step)
 
         if self._minute_hold_dir and self.practice_mode:
-            hold_key = (pygame.K_RIGHTBRACKET if self._minute_hold_dir > 0
-                        else pygame.K_LEFTBRACKET)
+            hold_key = (pygame.K_PERIOD if self._minute_hold_dir > 0
+                        else pygame.K_COMMA)
             if not keys[hold_key]:
                 self._minute_hold_dir = 0
                 if self.conductor.scrubbing:
-                    # Soltar el corchete reanuda la música en el punto elegido.
+                    # Soltar la tecla reanuda la música en el punto elegido.
                     self.resume_scrub()
             else:
                 self._minute_hold_timer -= dt
@@ -647,8 +686,8 @@ class Game:
                 if key == pygame.K_i:
                     self.toggle_invulnerable()
                     continue
-                if key in (pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
-                    direction = 1 if key == pygame.K_RIGHTBRACKET else -1
+                if key in (pygame.K_COMMA, pygame.K_PERIOD):
+                    direction = 1 if key == pygame.K_PERIOD else -1
                     self.seek_practice(self.conductor.state.time + 10.0 * direction)
                     self._minute_hold_dir = direction
                     self._minute_hold_timer = 0.35
@@ -658,11 +697,11 @@ class Game:
                     self.apply_practice_phase(phase)
                     continue
 
-            # Scrubber: 1/2 = ±1 beat, 3/4 = ±5 s. Los corchetes son alias
-            # (salvo en práctica, donde ya se usan para ±10 s).
+            # Scrubber: 1/2 = ±1 beat, 3/4 = ±5 s; coma/punto son alias de
+            # un beat (salvo en práctica, donde ya se usan para ±10 s).
             if self.debug and self.state in (PLAYING, PAUSED):
                 if key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4,
-                           pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+                           pygame.K_COMMA, pygame.K_PERIOD):
                     self._begin_scrub_hold(key)
                     continue
                 if key in (pygame.K_l, pygame.K_0) and self.conductor.scrubbing:
@@ -691,16 +730,22 @@ class Game:
                 if key == pygame.K_UP:
                     self.practice_menu_index = ((self.practice_menu_index - 1)
                                                 % len(PRACTICE_ROWS))
+                    self._menu_hold_dir = 0
                 elif key == pygame.K_DOWN:
                     self.practice_menu_index = ((self.practice_menu_index + 1)
                                                 % len(PRACTICE_ROWS))
+                    self._menu_hold_dir = 0
                 elif key == pygame.K_LEFT:
                     self.adjust_practice_option(-1)
+                    self._begin_menu_hold(-1)
                 elif key == pygame.K_RIGHT:
                     self.adjust_practice_option(1)
+                    self._begin_menu_hold(1)
                 elif key in (pygame.K_RETURN, pygame.K_SPACE):
+                    self._menu_hold_dir = 0
                     self.activate_practice_option()
                 elif key == pygame.K_ESCAPE:
+                    self._menu_hold_dir = 0
                     self.close_practice_menu()
 
             elif self.state == TITLE:
@@ -784,8 +829,9 @@ class Game:
         # El conductor corre también en el menú: el fondo late con la canción.
         music = self.conductor.update(dt)
 
-        if self.practice_mode:
-            # Mantener sincronizados los valores que ofrece el menú de pausa.
+        if self.practice_mode and self.state != PRACTICE_MENU:
+            # Mantener sincronizados los valores que ofrece el menú de pausa,
+            # salvo mientras el panel de práctica los está editando.
             self.practice_time = music.time % max(music.duration, 0.001)
             if self.player is not None:
                 self.player.invulnerable = self.practice_invulnerable

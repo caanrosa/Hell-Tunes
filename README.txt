@@ -42,6 +42,7 @@ CONTROLES
     Con TAB activo (durante la partida), teclas numéricas —sin modificadores—:
     1 / 2 ................... saltar 1 beat hacia atrás / adelante
     3 / 4 ................... saltar 5 segundos hacia atrás / adelante
+    , / . ................... alias de 1 / 2 (un beat)
     L o 0 ................... reanudar la reproducción desde ese punto
     Mantén 1/2/3/4 ......... el salto se repite solo mientras la tecla siga pulsada
 
@@ -53,10 +54,11 @@ CONTROLES
 
     En el panel de práctica: ↑/↓ elige la fila, ←/→ ajusta (fase 1-3, minuto
     en pasos de 10 s, invulnerabilidad ON/OFF) y ENTER/ESC empieza o vuelve.
+    Mantén ←/→ en la fila MINUTO para desplazar el tiempo sin pulsar cada vez.
 
     Ya dentro de la práctica (partida o pausa):
     1 / 2 / 3 ............... saltar a la fase 1, 2 o 3 del jefe
-    [ / ] ................... retroceder / avanzar 10 s (mantén para repetir)
+    , / . ................... retroceder / avanzar 10 s (mantén para repetir)
     I ....................... invulnerabilidad ON/OFF
     P ....................... reabrir el panel de práctica
     La práctica nunca suma puntos ni escribe en el archivo de récords; el HUD
