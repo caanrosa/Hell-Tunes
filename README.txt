@@ -218,6 +218,8 @@ ESTRUCTURA
     ui.py              HUD y menús
     test_smoke.py      prueba sin ventana (python test_smoke.py)
     balance_report.py  métricas de presión de los ataques (sin ventana)
+    dodge_bot.py       bot heurístico de esquiva (informe de alcanzabilidad)
+    reachability_report.py  alcanzabilidad con jugador automático (sin ventana)
 
     assets/songs/      una canción = un nivel (MP3, OGG, WAV o FLAC)
 
@@ -249,6 +251,21 @@ rachas de presión, acentos, setpieces, presupuesto/respiro y candidatos
 rechazados por la matriz de roles. Con --seconds 0 simula la canción
 completa; --json guarda las métricas para comparar antes/después de un
 cambio. No guarda récords ni modifica ajustes.
+
+    python reachability_report.py --difficulty normal --song all --seconds 0
+
+Informe de alcanzabilidad (B2a): un bot heurístico juega con la velocidad real
+de la dificultad y sin invulnerabilidad. Cada frame prueba 17 respuestas
+(quedarse, 8 direcciones y las mismas con foco) y elige la que deja más margen
+frente a las balas durante 0.4 s, penalizando los bordes. El jefe sigue siendo
+inmune para simular la canción completa. Mide golpes y su contexto (patrones,
+balas, perseguidores, tier, respiro), margen mínimo, segundos en casi-golpe y
+en peligro, y cuántas salidas seguras veía el bot (`0` = sin salida local).
+`--seconds 0` simula la canción entera; `--seed` fija los ataques aleatorios;
+`--horizon` ajusta la previsión; `--no-shoot` mide solo la esquiva; `--json`
+guarda las métricas. Es una cota inferior: si el bot sobrevive, existe al
+menos una ruta; si recibe un golpe, el informe dice dónde y con qué patrones.
+No guarda récords ni modifica ajustes.
 
 IDEAS FUTURAS
 -------------

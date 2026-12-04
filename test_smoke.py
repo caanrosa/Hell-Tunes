@@ -726,6 +726,64 @@ def main() -> None:
     game.return_to_menu()
     assert game.state == TITLE and not game.practice_mode
 
+    # ------------------------------------------------------------------
+    # B2: bot de alcanzabilidad (esquiva local + informe).
+    # ------------------------------------------------------------------
+    from types import SimpleNamespace
+
+    from Bullet import Bullet as _Bullet
+    from dodge_bot import DodgeBot
+    from reachability_report import bullet_gap, simulate as _simulate
+
+    fake_player = SimpleNamespace(
+        centerx=600, centery=700, speed=350,
+        screen_width=WIDTH, screen_height=HEIGHT,
+        rect=pygame.Rect(585, 685, 30, 30),
+    )
+    # Una bala que pasaría por encima del jugador: quedarse quieto colisiona.
+    threat = _Bullet(600, 660, 0, 300, radius=6, life=5)
+    fake_game = SimpleNamespace(player=fake_player,
+                                enemy=SimpleNamespace(bullets=[threat]))
+    bot = DodgeBot(horizon=0.4)
+    chosen = bot.choose(fake_game)
+    assert any(chosen.get(key) for key in
+               (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN)), \
+        "el bot no se apartó de una bala que iba a impactar"
+    assert bot.safe_options < 17, "el bot contó como segura una ruta con impacto"
+
+    safe_game = SimpleNamespace(player=fake_player,
+                                enemy=SimpleNamespace(bullets=[]))
+    bot = DodgeBot(horizon=0.4)
+    chosen = bot.choose(safe_game)
+    assert chosen.get(pygame.K_z), "el bot no dispara por defecto"
+    assert bot.safe_options == 17, "sin balas deberían quedar todas las opciones"
+
+    # Margen de colisión: el radio de la bala y la hitbox del jugador restan.
+    gap = bullet_gap(fake_player, [threat])
+    expected_gap = 40.0 - 6 - 4.5
+    assert abs(gap - expected_gap) < 1e-6, f"margen de bala inesperado: {gap}"
+
+    # Integración corta: el informe inicia la canción, simula y devuelve
+    # métricas sin guardar récords.
+    game.return_to_menu()
+    result = _simulate(game, 0, "NORMAL", 3.0, seed=7, horizon=0.4,
+                       near_gap=6.0, danger_gap=14.0, shoot=False)
+    assert abs(result["seconds"] - 3.0) < 1e-6, "el bot no simuló 3 s"
+    assert result["max_bullets"] > 0, "el bot no vio balas enemigas"
+    assert result["safe_mean"] > 0, "el bot no registró opciones seguras"
+    assert result["hits"] <= 1, f"demasiados golpes en 3 s: {result['hits']}"
+    game.return_to_menu()
+
+    # La misma semilla debe producir exactamente la misma partida: el
+    # informe no depende del RNG global ni del orden de las partículas.
+    repeat = _simulate(game, 0, "NORMAL", 3.0, seed=7, horizon=0.4,
+                       near_gap=6.0, danger_gap=14.0, shoot=False)
+    assert repeat["hits"] == result["hits"], "la simulación no es reproducible"
+    assert repeat["min_gap"] == result["min_gap"], "margen no reproducible"
+    assert repeat["max_bullets"] == result["max_bullets"], \
+        "las balas de la simulación no son reproducibles"
+    game.return_to_menu()
+
     game.settings.update(original_settings)
     game.conductor.set_audio_offset(game.settings["audio_offset_ms"] / 1000.0)
     game._save_settings()
