@@ -255,6 +255,8 @@ cambio. No guarda récords ni modifica ajustes.
 
     python reachability_report.py --difficulty normal --song all --seconds 0
     python reachability_report.py --seeds 7,42,123 --song all --seconds 0 --summary
+    python reachability_report.py --profile novato --difficulty all --song all --seconds 30 --summary
+    python reachability_report.py --profile all --difficulty all --song all --seconds 30 --seeds 7,42 --summary
     python reachability_report.py --difficulty all --song all --seconds 30 --seeds 7,42 --write-baseline balance_baseline.json
     python reachability_report.py --difficulty all --song all --seconds 30 --seeds 7,42 --fail-on balance_baseline.json
 
@@ -271,6 +273,16 @@ guarda las métricas. Es una cota inferior: si el bot sobrevive, existe al
 menos una ruta; si recibe un golpe, el informe dice dónde y con qué patrones.
 No guarda récords ni modifica ajustes.
 
+Con `--profile novato|medio|experto` (o `all`) el bot imita limitaciones
+humanas controladas: el experto es el bot original (sin retardo y con toda la
+previsión); el medio reacciona en ~0.16 s, revisa cada 0.1 s, anticipa 0.28 s y
+comete pequeños errores; el novato tarda ~0.3 s, revisa cada 0.22 s, anticipa
+0.18 s, arrastra la dirección anterior y no usa foco. La velocidad, la hitbox y
+las colisiones son siempre las reales de la dificultad. Así se puede comparar
+la misma canción con un jugador nuevo, uno competente y el techo del bot, y ver
+dónde aparece el primer golpe y cuánto margen queda. Los perfiles son una
+aproximación para priorizar el balance, no una medida exacta de personas.
+
 Con `--seeds 7,42,123` repite la misma canción/dificultad con varias semillas y
 muestra una mediana/peor caso (`--summary`). El informe también atribuye el
 peligro a los patrones activos (cuánto tiempo estuvieron activos, cuánto
@@ -282,7 +294,8 @@ solo. `--write-baseline` guarda una línea base JSON y
 cierres, peligro, margen o balas, sale con error. La línea base incluida usa 30 s por
 canción/dificultad para que el chequeo sea rápido; `--seconds 0` sigue
 disponible para revisiones profundas, aunque tarda mucho más. Es un
-guardarraíl de balance, no un cambio de gameplay.
+guardarraíl de balance, no un cambio de gameplay. La línea base incluida es
+del perfil experto: para comparar perfiles humanos, genera una línea aparte.
 
 IDEAS FUTURAS
 -------------

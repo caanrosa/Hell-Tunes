@@ -733,7 +733,7 @@ def main() -> None:
     from types import SimpleNamespace
 
     from Bullet import Bullet as _Bullet
-    from dodge_bot import DodgeBot
+    from dodge_bot import PROFILES, DodgeBot, resolve_profiles
     from reachability_report import (
         bullet_gap,
         build_baseline,
@@ -815,10 +815,37 @@ def main() -> None:
     assert summary[0]["runs"] == 2 and summary[0]["seeds"] == [7, 42]
     baseline = build_baseline(matrix, {"difficulty": "NORMAL"})
     assert check_baseline(matrix, baseline) == []
+    # La línea base B3a no incluía perfil: debe seguir siendo compatible.
+    legacy = dict(baseline)
+    legacy["entries"] = {
+        key.split("|", 1)[1]: value
+        for key, value in baseline["entries"].items()
+    }
+    assert check_baseline(matrix, legacy) == [], \
+        "la línea base antigua sin perfil dejó de ser compatible"
     bad = dict(matrix[0])
     bad["hits"] = bad["hits"] + 5
     violations = check_baseline([bad], baseline)
     assert violations, "la línea base no detectó una regresión"
+    game.return_to_menu()
+
+    # B3b: perfiles con limitaciones humanas y resumen separado por perfil.
+    assert resolve_profiles("all") == ["novato", "medio", "experto"]
+    assert resolve_profiles("beginner,hard") == ["novato", "experto"]
+    novice_bot = DodgeBot(profile="novato", seed=7)
+    assert novice_bot.reaction_delay > 0.0, "el novato no tiene reacción"
+    assert novice_bot.allow_focus is False, "el novato no debería usar foco"
+    assert novice_bot.horizon == PROFILES["novato"]["horizon"]
+    novice = _simulate(game, 0, "NORMAL", 2.0, seed=7, horizon=0.4,
+                       near_gap=6.0, danger_gap=14.0, shoot=False,
+                       profile="novato")
+    assert novice["profile"] == "novato", "el perfil no llegó al resultado"
+    assert novice["horizon"] == PROFILES["novato"]["horizon"]
+    mixed = _summarize(matrix + [novice])
+    assert {item["profile"] for item in mixed} == {"experto", "novato"}
+    mixed_baseline = build_baseline(
+        matrix + [novice], {"difficulty": "NORMAL"})
+    assert check_baseline(matrix + [novice], mixed_baseline) == []
     game.return_to_menu()
 
     game.settings.update(original_settings)

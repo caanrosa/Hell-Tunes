@@ -1,4 +1,4 @@
-"""Informe de alcanzabilidad con un jugador automático (B2a + B3a).
+"""Informe de alcanzabilidad con un jugador automático (B2a + B3a + B3b).
 
 A diferencia de ``balance_report.py``, aquí el jugador no es invulnerable: un
 bot heurístico intenta esquivar con la velocidad real de cada dificultad. El
@@ -16,11 +16,15 @@ Mide:
 
 B3a añade varias semillas por partida, un resumen agregado y una línea base
 contra la que comparar futuros cambios de balance.
+B3b añade perfiles de jugador (novato/medio/experto) para medir la misma
+canción con limitaciones humanas controladas.
 
 Ejemplos:
     python reachability_report.py --difficulty normal --song all --seconds 60
     python reachability_report.py --difficulty dificil --song 1 --seconds 0
     python reachability_report.py --seeds 7,42,123 --song all --seconds 0 --summary
+    python reachability_report.py --profile novato --difficulty all --song all --seconds 30
+    python reachability_report.py --profile all --difficulty normal --song 1 --seconds 30 --summary
     python reachability_report.py --difficulty all --seeds 7,42 --write-baseline balance_baseline.json
     python reachability_report.py --difficulty all --seeds 7,42 --fail-on balance_baseline.json
 
@@ -46,7 +50,7 @@ import pygame  # noqa: E402
 
 import patterns as patterns_module  # noqa: E402
 from config import DIFFICULTIES, DIFFICULTY_ORDER, PLAYER_HITBOX  # noqa: E402
-from dodge_bot import DodgeBot  # noqa: E402
+from dodge_bot import DodgeBot, PROFILES, resolve_profiles  # noqa: E402
 from Main import PLAYING, Game  # noqa: E402
 
 DT = 1 / 60
@@ -207,7 +211,7 @@ def _finalize_bucket(store: dict[str, dict[str, float | int]],
 def simulate(game: Game, index: int, difficulty: str,
              seconds: float, seed: int, horizon: float,
              near_gap: float, danger_gap: float,
-             shoot: bool = True) -> dict:
+             shoot: bool = True, profile: str = "experto") -> dict:
     """Simula una canción con el bot y devuelve sus métricas."""
     game.difficulty_index = DIFFICULTY_ORDER.index(difficulty)
     game.open_level_select()
@@ -234,7 +238,7 @@ def simulate(game: Game, index: int, difficulty: str,
     saved_pattern_random = patterns_module.random
     patterns_module.random = random.Random(seed)
 
-    bot = DodgeBot(horizon=horizon, shoot=shoot)
+    bot = DodgeBot(horizon=horizon, shoot=shoot, profile=profile, seed=seed)
     duration = game._duration()
     frames = int(duration / DT) if seconds <= 0 else int(seconds / DT)
 
@@ -394,10 +398,11 @@ def simulate(game: Game, index: int, difficulty: str,
         "song_index": index,
         "path": game.song_path,
         "difficulty": difficulty,
+        "profile": profile,
         "seed": seed,
         "seconds": simulated,
         "song_duration": duration,
-        "horizon": horizon,
+        "horizon": bot.horizon,
         "lives": lives,
         "hits": hits,
         "survives": hits < lives,
@@ -449,7 +454,10 @@ def _fmt_context(context: dict | None) -> str:
 
 def print_report(result: dict) -> None:
     state = "sobrevive" if result["survives"] else "MUERE"
-    print(f"[reach] {result['song'][:34]:34} | {result['difficulty']:7} | "
+    profile = result.get("profile", "experto")
+    label = PROFILES.get(profile, {}).get("label", profile)
+    print(f"[reach] {result['song'][:34]:34} | {label:7} | "
+          f"{result['difficulty']:7} | "
           f"{result['seconds']:5.0f}s | golpes {result['hits']:2} | "
           f"vidas {result['lives']} ({state}) | "
           f"primer golpe {_fmt_time(result['first_hit'])}")
@@ -528,37 +536,46 @@ def print_pattern_breakdown(result: dict, limit: int = 5) -> None:
 def run_matrix(game: Game, songs: list[int], difficulty: str,
                seconds: float, seeds: list[int], horizon: float,
                near_gap: float, danger_gap: float,
-               shoot: bool = True) -> list[dict]:
+               shoot: bool = True, profile: str = "experto") -> list[dict]:
     """Simula cada canción con cada semilla."""
     results: list[dict] = []
     for index in songs:
         for seed in seeds:
             results.append(simulate(game, index, difficulty, seconds, seed,
                                     horizon, near_gap, danger_gap,
-                                    shoot=shoot))
+                                    shoot=shoot, profile=profile))
     return results
 
 
 def summarize(results: list[dict]) -> list[dict]:
-    """Agrega partidas por difficulty+canción: mediana y peor caso."""
-    groups: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    """Agrega partidas por difficulty+canción+perfil: mediana y peor caso."""
+    groups: dict[tuple[str, str, int], list[dict]] = defaultdict(list)
     for result in results:
-        groups[(result["difficulty"], result["song_index"])].append(result)
+        groups[(result["difficulty"], result.get("profile", "experto"),
+                result["song_index"])].append(result)
 
     summaries: list[dict] = []
-    for (difficulty, index), rows in groups.items():
+    for (difficulty, profile, index), rows in groups.items():
         patterns = _merge_buckets(rows, "pattern_danger")
         roles = _merge_buckets(rows, "role_danger")
         seeds = sorted({row["seed"] for row in rows})
+        first_hits = [row["first_hit"] for row in rows
+                      if row["first_hit"] is not None]
         summaries.append({
             "song": rows[0]["song"],
             "song_index": index,
             "difficulty": difficulty,
+            "profile": profile,
             "seeds": seeds,
             "runs": len(rows),
             "seconds": max(row["seconds"] for row in rows),
             "hits_median": statistics.median(row["hits"] for row in rows),
             "hits_worst": max(row["hits"] for row in rows),
+            "first_hit_median": (round(statistics.median(first_hits), 3)
+                                 if first_hits else None),
+            "first_hit_earliest": (round(min(first_hits), 3)
+                                   if first_hits else None),
+            "survived_runs": sum(1 for row in rows if row["survives"]),
             "sealed_worst": max(row["sealed_seconds"] for row in rows),
             "longest_sealed_worst": max(
                 row["longest_sealed"] for row in rows),
@@ -569,6 +586,8 @@ def summarize(results: list[dict]) -> list[dict]:
             "patterns": [{"name": name, **stats} for name, stats in patterns],
             "roles": [{"name": name, **stats} for name, stats in roles],
         })
+    summaries.sort(key=lambda item: (
+        item["song_index"], item["difficulty"], item["profile"]))
     return summaries
 
 
@@ -576,7 +595,9 @@ def print_summary(summaries: list[dict]) -> None:
     for item in summaries:
         seeds = ",".join(str(seed) for seed in item["seeds"])
         state = "sobrevive" if item["survives"] else "MUERE"
-        print(f"[summary] {item['song'][:32]:32} | "
+        profile = item.get("profile", "experto")
+        label = PROFILES.get(profile, {}).get("label", profile)
+        print(f"[summary] {item['song'][:32]:32} | {label:7} | "
               f"{item['difficulty']:7} | semillas {seeds:12} | "
               f"golpes med {item['hits_median']:g} peor {item['hits_worst']:2} "
               f"({state})")
@@ -585,6 +606,11 @@ def print_summary(summaries: list[dict]) -> None:
               f"margen mín {item['min_gap_worst']:5.1f}px | "
               f"peligro peor {item['danger_worst']:5.2f}s | "
               f"balas máx {item['max_bullets_worst']:4}")
+        print(f"          sobrevive {item['survived_runs']}/{item['runs']} | "
+              f"primer golpe med "
+              f"{_fmt_time(item['first_hit_median']).strip()} | "
+              f"más pronto "
+              f"{_fmt_time(item['first_hit_earliest']).strip()}")
         top = item["patterns"][:4]
         if top:
             text = [f"{entry['name']}({entry['hits']} golpes, "
@@ -593,7 +619,8 @@ def print_summary(summaries: list[dict]) -> None:
 
 
 def _baseline_key(item: dict) -> str:
-    return f"{item['difficulty']}|{item['song_index'] + 1}"
+    profile = item.get("profile", "experto")
+    return f"{profile}|{item['difficulty']}|{item['song_index'] + 1}"
 
 
 def build_baseline(results: list[dict], settings: dict) -> dict:
@@ -644,6 +671,10 @@ def check_baseline(results: list[dict], baseline: dict) -> list[str]:
     for item in summarize(results):
         key = _baseline_key(item)
         base = entries.get(key)
+        if base is None and item.get("profile", "experto") == "experto":
+            # Compatibilidad con la línea base B3a, que no llevaba perfil.
+            legacy = f"{item['difficulty']}|{item['song_index'] + 1}"
+            base = entries.get(legacy)
         if base is None:
             violations.append(f"{item['song']} [{item['difficulty']}]: "
                               "sin entrada en la línea base")
@@ -686,8 +717,12 @@ def main() -> None:
                         help="semilla para ataques aleatorios")
     parser.add_argument("--seeds", default=None,
                         help="lista de semillas separadas por comas (B3a)")
+    parser.add_argument("--profile", default="experto",
+                        help="novato, medio, experto, all o lista por comas "
+                             "(B3b)")
     parser.add_argument("--horizon", type=float, default=0.4,
-                        help="segundos de previsión del bot (0.2..1.5)")
+                        help="segundos de previsión del bot (0.2..1.5); si no "
+                             "se cambia, cada perfil usa el suyo")
     parser.add_argument("--near", type=float, default=NEAR_GAP,
                         help="margen (px) para contar un casi-golpe")
     parser.add_argument("--danger", type=float, default=DANGER_GAP,
@@ -705,14 +740,20 @@ def main() -> None:
     args = parser.parse_args()
 
     difficulties = resolve_difficulties(args.difficulty)
+    try:
+        profiles = resolve_profiles(args.profile)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     seeds = parse_seeds(args.seeds) if args.seeds is not None else [args.seed]
     game = Game()
     songs = resolve_songs(args.song, len(game.level_paths))
     results: list[dict] = []
     for difficulty in difficulties:
-        results.extend(run_matrix(game, songs, difficulty, args.seconds,
-                                  seeds, args.horizon, args.near, args.danger,
-                                  shoot=not args.no_shoot))
+        for profile in profiles:
+            results.extend(run_matrix(
+                game, songs, difficulty, args.seconds, seeds, args.horizon,
+                args.near, args.danger, shoot=not args.no_shoot,
+                profile=profile))
 
     for result in results:
         print_report(result)
@@ -723,6 +764,7 @@ def main() -> None:
 
     settings = {
         "difficulties": difficulties,
+        "profiles": profiles,
         "song": args.song,
         "seconds": args.seconds,
         "seeds": seeds,
