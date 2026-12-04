@@ -728,12 +728,21 @@ def main() -> None:
 
     # ------------------------------------------------------------------
     # B2: bot de alcanzabilidad (esquiva local + informe).
+    # B3a: multi-semilla, resumen y atribución por patrón.
     # ------------------------------------------------------------------
     from types import SimpleNamespace
 
     from Bullet import Bullet as _Bullet
     from dodge_bot import DodgeBot
-    from reachability_report import bullet_gap, simulate as _simulate
+    from reachability_report import (
+        bullet_gap,
+        build_baseline,
+        check_baseline,
+        resolve_difficulties,
+        run_matrix as _run_matrix,
+        simulate as _simulate,
+        summarize as _summarize,
+    )
 
     fake_player = SimpleNamespace(
         centerx=600, centery=700, speed=350,
@@ -782,6 +791,34 @@ def main() -> None:
     assert repeat["min_gap"] == result["min_gap"], "margen no reproducible"
     assert repeat["max_bullets"] == result["max_bullets"], \
         "las balas de la simulación no son reproducibles"
+    game.return_to_menu()
+
+    # B3a: el desglose debe señalar qué estaba activo y sumar el golpe.
+    blame = _simulate(game, 3, "DIFÍCIL", 60.0, seed=7, horizon=0.4,
+                      near_gap=6.0, danger_gap=14.0, shoot=False)
+    assert blame["hits"] >= 1, "la semilla fija debería producir un caso difícil"
+    assert blame["pattern_danger"], "faltó el desglose por patrón"
+    assert blame["role_danger"], "faltó el desglose por rol"
+    total_hits = sum(item["hits"] for item in blame["pattern_danger"].values())
+    assert total_hits >= blame["hits"], "los golpes no se atribuyeron a patrones"
+    assert blame["hit_contexts"][0]["active"], \
+        "el contexto del golpe no guardó patrones"
+    game.return_to_menu()
+
+    # B3a: varias semillas, resumen agregado y comparación con línea base.
+    assert resolve_difficulties("all") == ["FÁCIL", "NORMAL", "DIFÍCIL"]
+    assert resolve_difficulties("normal,dificil") == ["NORMAL", "DIFÍCIL"]
+    matrix = _run_matrix(game, [0], "NORMAL", 3.0, [7, 42], horizon=0.4,
+                         near_gap=6.0, danger_gap=14.0, shoot=False)
+    assert len(matrix) == 2, "la matriz no ejecutó todas las semillas"
+    summary = _summarize(matrix)
+    assert summary[0]["runs"] == 2 and summary[0]["seeds"] == [7, 42]
+    baseline = build_baseline(matrix, {"difficulty": "NORMAL"})
+    assert check_baseline(matrix, baseline) == []
+    bad = dict(matrix[0])
+    bad["hits"] = bad["hits"] + 5
+    violations = check_baseline([bad], baseline)
+    assert violations, "la línea base no detectó una regresión"
     game.return_to_menu()
 
     game.settings.update(original_settings)

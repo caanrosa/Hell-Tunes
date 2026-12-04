@@ -1,4 +1,4 @@
-"""Informe de alcanzabilidad con un jugador automático (B2a).
+"""Informe de alcanzabilidad con un jugador automático (B2a + B3a).
 
 A diferencia de ``balance_report.py``, aquí el jugador no es invulnerable: un
 bot heurístico intenta esquivar con la velocidad real de cada dificultad. El
@@ -11,12 +11,18 @@ Mide:
 - margen mínimo frente a las balas,
 - segundos en "casi golpe" y en peligro,
 - cuántas respuestas seguras veía el bot (0 = sin salida local),
-- patrones activos en cada golpe o en el peor momento.
+- patrones activos en cada golpe o en el peor momento,
+- qué patrón/rol concentraba el peligro en cada frame (B3a).
+
+B3a añade varias semillas por partida, un resumen agregado y una línea base
+contra la que comparar futuros cambios de balance.
 
 Ejemplos:
     python reachability_report.py --difficulty normal --song all --seconds 60
     python reachability_report.py --difficulty dificil --song 1 --seconds 0
-    python reachability_report.py --difficulty facil --song 1 --seconds 120 --json bot.json
+    python reachability_report.py --seeds 7,42,123 --song all --seconds 0 --summary
+    python reachability_report.py --difficulty all --seeds 7,42 --write-baseline balance_baseline.json
+    python reachability_report.py --difficulty all --seeds 7,42 --fail-on balance_baseline.json
 
 ``--seconds 0`` simula la canción completa. No guarda récords ni modifica
 ajustes.
@@ -29,6 +35,7 @@ import json
 import math
 import os
 import random
+import statistics
 import sys
 from collections import defaultdict
 
@@ -46,6 +53,18 @@ DT = 1 / 60
 NEAR_GAP = 6.0       # px entre el borde de la bala y la hitbox
 DANGER_GAP = 14.0    # px: margen que ya obliga a corregir
 
+# Tolerancias al comparar con la línea base. Unos píxeles de ruido son
+# normales incluso con la misma semilla por diferencias de redondeo.
+BASELINE_TOLERANCE = {
+    "hits": 0,
+    "sealed_seconds": 0.05,
+    "longest_sealed": 0.05,
+    "danger_seconds": 0.5,
+    "min_gap": 1.0,
+    "max_bullets": 10,
+}
+BASELINE_VERSION = 1
+
 DIFFICULTY_ALIASES = {
     "facil": "FÁCIL", "fácil": "FÁCIL",
     "normal": "NORMAL",
@@ -62,6 +81,22 @@ def resolve_difficulty(value: str) -> str:
             return name
     raise SystemExit(f"Dificultad desconocida: {value}. "
                      f"Opciones: {', '.join(DIFFICULTY_ORDER)}")
+
+
+def resolve_difficulties(value: str) -> list[str]:
+    """Una dificultad, una lista separada por comas o ``all`` (B3a)."""
+    key = value.strip().lower()
+    if key in ("all", "todas", "*"):
+        return list(DIFFICULTY_ORDER)
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if not parts:
+        raise SystemExit("No se indicó ninguna dificultad")
+    resolved: list[str] = []
+    for part in parts:
+        difficulty = resolve_difficulty(part)
+        if difficulty not in resolved:
+            resolved.append(difficulty)
+    return resolved
 
 
 def resolve_songs(value: str, total: int) -> list[int]:
@@ -85,6 +120,22 @@ def resolve_songs(value: str, total: int) -> list[int]:
     return indices
 
 
+def parse_seeds(value: str) -> list[int]:
+    """Semillas separadas por comas. ``--seed`` sigue admitiendo una sola."""
+    seeds: list[int] = []
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            seeds.append(int(part))
+        except ValueError:
+            raise SystemExit(f"Semilla inválida: {part!r}") from None
+    if not seeds:
+        raise SystemExit("No se indicó ninguna semilla")
+    return seeds
+
+
 def bullet_gap(player, bullets) -> float:
     """Distancia libre entre la hitbox y la bala más cercana."""
     if not bullets:
@@ -100,19 +151,57 @@ def bullet_gap(player, bullets) -> float:
     return best
 
 
+def _active_names(enemy) -> list[str]:
+    return [type(attack).name for attack in enemy.active_attacks]
+
+
+def _active_roles(enemy) -> list[str]:
+    return [patterns_module.role_of(type(attack))
+            for attack in enemy.active_attacks]
+
+
+def _frame_bucket(names: list[str]) -> str:
+    """Clave compacta para agrupar peligro por combinación activa."""
+    if not names:
+        return "<sin ataque>"
+    return "|".join(sorted(names))
+
+
 def _context(game, bot: DodgeBot, time: float) -> dict:
     enemy = game.enemy
+    names = _active_names(enemy)
+    roles = _active_roles(enemy)
     return {
         "time": round(time, 3),
         "bullets": len(enemy.bullets),
         "homing": sum(1 for b in enemy.bullets if b.homing),
-        "active": [type(a).name for a in enemy.active_attacks],
+        "active": names,
+        "roles": roles,
         "tier": enemy.last_tier,
         "recovery": bool(enemy.last_recovery),
         "safe_options": bot.safe_options,
         "predicted_gap": round(bot.min_clearance, 1),
         "player": [game.player.centerx, game.player.centery],
     }
+
+
+def _finalize_bucket(store: dict[str, dict[str, float | int]],
+                     dt: float,
+                     name_roles: dict[str, str] | None = None) -> dict:
+    """Convierte contadores de frames en segundos legibles."""
+    final: dict = {}
+    for key, row in store.items():
+        entry = {
+            "active_seconds": round(row["exposure_frames"] * dt, 2),
+            "danger_seconds": round(row["danger_frames"] * dt, 3),
+            "near_seconds": round(row["near_frames"] * dt, 3),
+            "sealed_seconds": round(row["sealed_frames"] * dt, 3),
+            "hits": int(row["hits"]),
+        }
+        if name_roles is not None:
+            entry["role"] = name_roles.get(key, "<sin rol>")
+        final[key] = entry
+    return final
 
 
 def simulate(game: Game, index: int, difficulty: str,
@@ -172,6 +261,20 @@ def simulate(game: Game, index: int, difficulty: str,
     max_tier = 0
     worst = None
 
+    # B3a: atribución por patrón/rol/combinación activa.
+    pattern_stats: dict[str, dict[str, float | int]] = {}
+    role_stats: dict[str, dict[str, float | int]] = {}
+    combo_stats: dict[str, dict[str, float | int]] = {}
+    name_roles: dict[str, str] = {}
+
+    def bump(store: dict[str, dict[str, float | int]], key: str,
+             field: str, amount: float | int = 1) -> None:
+        row = store.setdefault(key, {
+            "exposure_frames": 0, "danger_frames": 0,
+            "near_frames": 0, "sealed_frames": 0, "hits": 0,
+        })
+        row[field] = row.get(field, 0) + amount
+
     sim_steps = 0
     try:
         for _ in range(frames):
@@ -188,25 +291,57 @@ def simulate(game: Game, index: int, difficulty: str,
             safe_min = min(safe_min, bot.safe_options)
             safe_sum += bot.safe_options
             max_bullets = max(max_bullets, len(bullets))
-            max_active = max(max_active, len(enemy.active_attacks))
+            names = _active_names(enemy)
+            roles = _active_roles(enemy)
+            max_active = max(max_active, len(names))
             max_homing = max(max_homing,
                              sum(1 for b in bullets if b.homing))
             max_tier = max(max_tier, enemy.last_tier)
 
-            if gap < near_gap:
+            near = gap < near_gap
+            danger = gap < danger_gap
+            sealed = bot.safe_options <= 0
+
+            for name, role in zip(names, roles):
+                name_roles.setdefault(name, role)
+                bump(pattern_stats, name, "exposure_frames")
+                if danger:
+                    bump(pattern_stats, name, "danger_frames")
+                if near:
+                    bump(pattern_stats, name, "near_frames")
+                if sealed:
+                    bump(pattern_stats, name, "sealed_frames")
+            for role in set(roles):
+                bump(role_stats, role, "exposure_frames")
+                if danger:
+                    bump(role_stats, role, "danger_frames")
+                if near:
+                    bump(role_stats, role, "near_frames")
+                if sealed:
+                    bump(role_stats, role, "sealed_frames")
+            combo = _frame_bucket(names)
+            bump(combo_stats, combo, "exposure_frames")
+            if danger:
+                bump(combo_stats, combo, "danger_frames")
+            if near:
+                bump(combo_stats, combo, "near_frames")
+            if sealed:
+                bump(combo_stats, combo, "sealed_frames")
+
+            if near:
                 near_frames += 1
                 streak_near += 1
                 longest_near = max(longest_near, streak_near)
             else:
                 streak_near = 0
-            if gap < danger_gap:
+            if danger:
                 danger_frames += 1
                 streak_danger += 1
                 longest_danger = max(longest_danger, streak_danger)
             else:
                 streak_danger = 0
 
-            if bot.safe_options <= 0:
+            if sealed:
                 sealed_frames += 1
                 streak_sealed += 1
                 longest_sealed = max(longest_sealed, streak_sealed)
@@ -229,6 +364,11 @@ def simulate(game: Game, index: int, difficulty: str,
                 context = _context(game, bot, clock[0])
                 context["gap"] = round(gap, 1)
                 hit_contexts.append(context)
+                for name in names:
+                    bump(pattern_stats, name, "hits")
+                for role in set(roles):
+                    bump(role_stats, role, "hits")
+                bump(combo_stats, combo, "hits")
                 longest_hitless = max(longest_hitless,
                                       clock[0] - last_hit_time)
                 last_hit_time = clock[0]
@@ -245,8 +385,13 @@ def simulate(game: Game, index: int, difficulty: str,
     lives = DIFFICULTIES[difficulty]["lives"]
     hits = game.hits_taken
 
+    pattern_danger = _finalize_bucket(pattern_stats, DT, name_roles)
+    role_danger = _finalize_bucket(role_stats, DT)
+    combo_danger = _finalize_bucket(combo_stats, DT)
+
     return {
         "song": game.song_title,
+        "song_index": index,
         "path": game.song_path,
         "difficulty": difficulty,
         "seed": seed,
@@ -280,6 +425,9 @@ def simulate(game: Game, index: int, difficulty: str,
         "attacks": len(history),
         "distinct_attacks": len(set(history)),
         "worst": worst,
+        "pattern_danger": pattern_danger,
+        "role_danger": role_danger,
+        "combo_danger": combo_danger,
         "score": game.score,
         "graze": game.player.graze,
     }
@@ -325,18 +473,219 @@ def print_report(result: dict) -> None:
     print(f"        peor momento: {_fmt_context(result['worst'])}")
     for context in result["hit_contexts"]:
         print(f"        GOLPE: {_fmt_context(context)}")
+    print_pattern_breakdown(result)
+
+
+def _merge_buckets(rows: list[dict], field: str) -> list[dict]:
+    """Suma contadores de varios seed y devuelve los peores primero."""
+    merged: dict[str, dict] = {}
+    for row in rows:
+        for name, stats in row.get(field, {}).items():
+            entry = merged.setdefault(name, {
+                "role": stats.get("role", ""),
+                "active_seconds": 0.0,
+                "danger_seconds": 0.0,
+                "near_seconds": 0.0,
+                "sealed_seconds": 0.0,
+                "hits": 0,
+            })
+            for key in ("active_seconds", "danger_seconds", "near_seconds",
+                        "sealed_seconds"):
+                entry[key] += stats.get(key, 0.0)
+            entry["hits"] += stats.get("hits", 0)
+    for entry in merged.values():
+        for key in ("active_seconds", "danger_seconds", "near_seconds",
+                    "sealed_seconds"):
+            entry[key] = round(entry[key], 3)
+    return sorted(merged.items(),
+                  key=lambda item: (item[1]["hits"],
+                                    item[1]["sealed_seconds"],
+                                    item[1]["danger_seconds"]),
+                  reverse=True)
+
+
+def print_pattern_breakdown(result: dict, limit: int = 5) -> None:
+    """Muestra qué patrones concentraron el peligro de una partida."""
+    patterns = _merge_buckets([result], "pattern_danger")
+    if not patterns:
+        return
+    top = patterns[:limit]
+    text = []
+    for name, stats in top:
+        text.append(
+            f"{name} ({stats['role']}) golpes={stats['hits']} "
+            f"cierre={stats['sealed_seconds']:.2f}s "
+            f"peligro={stats['danger_seconds']:.2f}s")
+    print("        patrones: " + " | ".join(text))
+    combos = _merge_buckets([result], "combo_danger")[:3]
+    if combos:
+        text = [f"{name} cierre={stats['sealed_seconds']:.2f}s "
+                f"peligro={stats['danger_seconds']:.2f}s"
+                for name, stats in combos]
+        print("        combos:   " + " | ".join(text))
+
+
+def run_matrix(game: Game, songs: list[int], difficulty: str,
+               seconds: float, seeds: list[int], horizon: float,
+               near_gap: float, danger_gap: float,
+               shoot: bool = True) -> list[dict]:
+    """Simula cada canción con cada semilla."""
+    results: list[dict] = []
+    for index in songs:
+        for seed in seeds:
+            results.append(simulate(game, index, difficulty, seconds, seed,
+                                    horizon, near_gap, danger_gap,
+                                    shoot=shoot))
+    return results
+
+
+def summarize(results: list[dict]) -> list[dict]:
+    """Agrega partidas por difficulty+canción: mediana y peor caso."""
+    groups: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    for result in results:
+        groups[(result["difficulty"], result["song_index"])].append(result)
+
+    summaries: list[dict] = []
+    for (difficulty, index), rows in groups.items():
+        patterns = _merge_buckets(rows, "pattern_danger")
+        roles = _merge_buckets(rows, "role_danger")
+        seeds = sorted({row["seed"] for row in rows})
+        summaries.append({
+            "song": rows[0]["song"],
+            "song_index": index,
+            "difficulty": difficulty,
+            "seeds": seeds,
+            "runs": len(rows),
+            "seconds": max(row["seconds"] for row in rows),
+            "hits_median": statistics.median(row["hits"] for row in rows),
+            "hits_worst": max(row["hits"] for row in rows),
+            "sealed_worst": max(row["sealed_seconds"] for row in rows),
+            "longest_sealed_worst": max(
+                row["longest_sealed"] for row in rows),
+            "min_gap_worst": min(row["min_gap"] for row in rows),
+            "danger_worst": max(row["danger_seconds"] for row in rows),
+            "max_bullets_worst": max(row["max_bullets"] for row in rows),
+            "survives": all(row["survives"] for row in rows),
+            "patterns": [{"name": name, **stats} for name, stats in patterns],
+            "roles": [{"name": name, **stats} for name, stats in roles],
+        })
+    return summaries
+
+
+def print_summary(summaries: list[dict]) -> None:
+    for item in summaries:
+        seeds = ",".join(str(seed) for seed in item["seeds"])
+        state = "sobrevive" if item["survives"] else "MUERE"
+        print(f"[summary] {item['song'][:32]:32} | "
+              f"{item['difficulty']:7} | semillas {seeds:12} | "
+              f"golpes med {item['hits_median']:g} peor {item['hits_worst']:2} "
+              f"({state})")
+        print(f"          sin salida peor {item['sealed_worst']:5.2f}s "
+              f"(racha {item['longest_sealed_worst']:4.2f}s) | "
+              f"margen mín {item['min_gap_worst']:5.1f}px | "
+              f"peligro peor {item['danger_worst']:5.2f}s | "
+              f"balas máx {item['max_bullets_worst']:4}")
+        top = item["patterns"][:4]
+        if top:
+            text = [f"{entry['name']}({entry['hits']} golpes, "
+                    f"{entry['sealed_seconds']:.2f}s cerrado)" for entry in top]
+            print("          patrones: " + " | ".join(text))
+
+
+def _baseline_key(item: dict) -> str:
+    return f"{item['difficulty']}|{item['song_index'] + 1}"
+
+
+def build_baseline(results: list[dict], settings: dict) -> dict:
+    """Crea la línea base a partir de los peores valores observados."""
+    entries: dict[str, dict] = {}
+    for item in summarize(results):
+        entries[_baseline_key(item)] = {
+            "song": item["song"],
+            "seeds": item["seeds"],
+            "seconds": item["seconds"],
+            "hits": item["hits_worst"],
+            "sealed_seconds": item["sealed_worst"],
+            "longest_sealed": item["longest_sealed_worst"],
+            "min_gap": item["min_gap_worst"],
+            "danger_seconds": item["danger_worst"],
+            "max_bullets": item["max_bullets_worst"],
+        }
+    return {
+        "version": BASELINE_VERSION,
+        "settings": settings,
+        "tolerance": BASELINE_TOLERANCE,
+        "entries": entries,
+    }
+
+
+def write_baseline(path: str, baseline: dict) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(baseline, handle, ensure_ascii=False, indent=2)
+
+
+def load_baseline(path: str) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            baseline = json.load(handle)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"No se pudo leer la línea base {path}: {exc}") from None
+    if baseline.get("version") != BASELINE_VERSION:
+        raise SystemExit(f"Versión de línea base desconocida: "
+                         f"{baseline.get('version')}")
+    return baseline
+
+
+def check_baseline(results: list[dict], baseline: dict) -> list[str]:
+    """Devuelve infracciones de la línea base (vacío = todo bien)."""
+    tolerance = {**BASELINE_TOLERANCE, **baseline.get("tolerance", {})}
+    entries = baseline.get("entries", {})
+    violations: list[str] = []
+    for item in summarize(results):
+        key = _baseline_key(item)
+        base = entries.get(key)
+        if base is None:
+            violations.append(f"{item['song']} [{item['difficulty']}]: "
+                              "sin entrada en la línea base")
+            continue
+        checks = (
+            ("golpes", item["hits_worst"], base["hits"],
+             tolerance["hits"], True),
+            ("sin salida", item["sealed_worst"], base["sealed_seconds"],
+             tolerance["sealed_seconds"], True),
+            ("racha cerrada", item["longest_sealed_worst"],
+             base["longest_sealed"], tolerance["longest_sealed"], True),
+            ("peligro", item["danger_worst"], base["danger_seconds"],
+             tolerance["danger_seconds"], True),
+            ("margen", item["min_gap_worst"], base["min_gap"],
+             tolerance["min_gap"], False),
+            ("balas", item["max_bullets_worst"], base["max_bullets"],
+             tolerance["max_bullets"], True),
+        )
+        for label, current, expected, margin, higher_is_worse in checks:
+            bad = (current > expected + margin if higher_is_worse
+                   else current < expected - margin)
+            if bad:
+                violations.append(
+                    f"{item['song']} [{item['difficulty']}] semilla "
+                    f"{','.join(str(s) for s in item['seeds'])}: "
+                    f"{label} {current} vs línea base {expected}")
+    return violations
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--difficulty", default="normal",
-                        help="FÁCIL, NORMAL o DIFÍCIL (por defecto NORMAL)")
+                        help="FÁCIL, NORMAL, DIFÍCIL, all o lista separada "
+                             "por comas (por defecto NORMAL)")
     parser.add_argument("--song", default="all",
                         help="1, 2, 3… o 'all' (por defecto all)")
     parser.add_argument("--seconds", type=float, default=60.0,
                         help="segundos a simular; 0 = canción completa")
     parser.add_argument("--seed", type=int, default=1234,
                         help="semilla para ataques aleatorios")
+    parser.add_argument("--seeds", default=None,
+                        help="lista de semillas separadas por comas (B3a)")
     parser.add_argument("--horizon", type=float, default=0.4,
                         help="segundos de previsión del bot (0.2..1.5)")
     parser.add_argument("--near", type=float, default=NEAR_GAP,
@@ -345,27 +694,73 @@ def main() -> None:
                         help="margen (px) para contar peligro")
     parser.add_argument("--no-shoot", action="store_true",
                         help="el bot no dispara (solo mide esquiva)")
+    parser.add_argument("--summary", action="store_true",
+                        help="imprime el resumen agregado por canción")
+    parser.add_argument("--write-baseline", default=None,
+                        help="guarda una línea base JSON con el peor caso")
+    parser.add_argument("--fail-on", default=None,
+                        help="compara contra una línea base JSON y falla si empeora")
     parser.add_argument("--json", default=None,
                         help="ruta opcional para volcar las métricas")
     args = parser.parse_args()
 
-    difficulty = resolve_difficulty(args.difficulty)
+    difficulties = resolve_difficulties(args.difficulty)
+    seeds = parse_seeds(args.seeds) if args.seeds is not None else [args.seed]
     game = Game()
     songs = resolve_songs(args.song, len(game.level_paths))
-    results = [simulate(game, index, difficulty, args.seconds, args.seed,
-                        args.horizon, args.near, args.danger,
-                        shoot=not args.no_shoot)
-               for index in songs]
+    results: list[dict] = []
+    for difficulty in difficulties:
+        results.extend(run_matrix(game, songs, difficulty, args.seconds,
+                                  seeds, args.horizon, args.near, args.danger,
+                                  shoot=not args.no_shoot))
 
     for result in results:
         print_report(result)
 
+    summaries = summarize(results)
+    if args.summary or len(seeds) > 1 or args.write_baseline or args.fail_on:
+        print_summary(summaries)
+
+    settings = {
+        "difficulties": difficulties,
+        "song": args.song,
+        "seconds": args.seconds,
+        "seeds": seeds,
+        "horizon": args.horizon,
+        "near": args.near,
+        "danger": args.danger,
+        "shoot": not args.no_shoot,
+    }
+
+    if args.write_baseline:
+        baseline = build_baseline(results, settings)
+        write_baseline(args.write_baseline, baseline)
+        print(f"[reach] línea base guardada en {args.write_baseline}")
+
+    violations: list[str] = []
+    if args.fail_on:
+        baseline = load_baseline(args.fail_on)
+        violations = check_baseline(results, baseline)
+        if violations:
+            print("[reach] FALLÓ la comparación con la línea base:")
+            for violation in violations:
+                print(f"  - {violation}")
+        else:
+            print(f"[reach] OK: dentro de la línea base ({args.fail_on})")
+
     if args.json:
+        payload = {
+            "settings": settings,
+            "results": results,
+            "summary": summaries,
+        }
         with open(args.json, "w", encoding="utf-8") as handle:
-            json.dump(results, handle, ensure_ascii=False, indent=2)
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
         print(f"[reach] métricas guardadas en {args.json}")
 
     pygame.quit()
+    if violations:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

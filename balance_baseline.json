@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "settings": {
+    "difficulties": [
+      "FÁCIL",
+      "NORMAL",
+      "DIFÍCIL"
+    ],
+    "song": "all",
+    "seconds": 30.0,
+    "seeds": [
+      7,
+      42
+    ],
+    "horizon": 0.4,
+    "near": 6.0,
+    "danger": 14.0,
+    "shoot": true
+  },
+  "tolerance": {
+    "hits": 0,
+    "sealed_seconds": 0.05,
+    "longest_sealed": 0.05,
+    "min_gap": 1.0,
+    "max_bullets": 10,
+    "danger_seconds": 0.5
+  },
+  "entries": {
+    "FÁCIL|1": {
+      "song": "Battle_Againts_A_True_Hero",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 17.0,
+      "danger_seconds": 0.0,
+      "max_bullets": 164
+    },
+    "FÁCIL|2": {
+      "song": "Wasureta",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 11.5,
+      "danger_seconds": 0.083,
+      "max_bullets": 179
+    },
+    "FÁCIL|3": {
+      "song": "驟雨の狭間 (Rainshower) _ Silentroom × Shun",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 9.5,
+      "danger_seconds": 0.05,
+      "max_bullets": 176
+    },
+    "FÁCIL|4": {
+      "song": "黒皇帝 - Galaxy Collapse",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 23.6,
+      "danger_seconds": 0.0,
+      "max_bullets": 167
+    },
+    "NORMAL|1": {
+      "song": "Battle_Againts_A_True_Hero",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 14.1,
+      "danger_seconds": 0.0,
+      "max_bullets": 218
+    },
+    "NORMAL|2": {
+      "song": "Wasureta",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 11.2,
+      "danger_seconds": 0.1,
+      "max_bullets": 295
+    },
+    "NORMAL|3": {
+      "song": "驟雨の狭間 (Rainshower) _ Silentroom × Shun",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 6.2,
+      "danger_seconds": 0.183,
+      "max_bullets": 363
+    },
+    "NORMAL|4": {
+      "song": "黒皇帝 - Galaxy Collapse",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 19.5,
+      "danger_seconds": 0.0,
+      "max_bullets": 180
+    },
+    "DIFÍCIL|1": {
+      "song": "Battle_Againts_A_True_Hero",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 18.3,
+      "danger_seconds": 0.0,
+      "max_bullets": 231
+    },
+    "DIFÍCIL|2": {
+      "song": "Wasureta",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 10.3,
+      "danger_seconds": 0.05,
+      "max_bullets": 317
+    },
+    "DIFÍCIL|3": {
+      "song": "驟雨の狭間 (Rainshower) _ Silentroom × Shun",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 5.7,
+      "danger_seconds": 0.367,
+      "max_bullets": 372
+    },
+    "DIFÍCIL|4": {
+      "song": "黒皇帝 - Galaxy Collapse",
+      "seeds": [
+        7,
+        42
+      ],
+      "seconds": 30.0,
+      "hits": 0,
+      "sealed_seconds": 0.0,
+      "longest_sealed": 0.0,
+      "min_gap": 15.4,
+      "danger_seconds": 0.0,
+      "max_bullets": 176
+    }
+  }
+}

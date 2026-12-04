@@ -220,6 +220,7 @@ ESTRUCTURA
     balance_report.py  métricas de presión de los ataques (sin ventana)
     dodge_bot.py       bot heurístico de esquiva (informe de alcanzabilidad)
     reachability_report.py  alcanzabilidad con jugador automático (sin ventana)
+    balance_baseline.json   línea base de 30 s para detectar regresiones
 
     assets/songs/      una canción = un nivel (MP3, OGG, WAV o FLAC)
 
@@ -253,6 +254,9 @@ completa; --json guarda las métricas para comparar antes/después de un
 cambio. No guarda récords ni modifica ajustes.
 
     python reachability_report.py --difficulty normal --song all --seconds 0
+    python reachability_report.py --seeds 7,42,123 --song all --seconds 0 --summary
+    python reachability_report.py --difficulty all --song all --seconds 30 --seeds 7,42 --write-baseline balance_baseline.json
+    python reachability_report.py --difficulty all --song all --seconds 30 --seeds 7,42 --fail-on balance_baseline.json
 
 Informe de alcanzabilidad (B2a): un bot heurístico juega con la velocidad real
 de la dificultad y sin invulnerabilidad. Cada frame prueba 17 respuestas
@@ -266,6 +270,19 @@ en peligro, y cuántas salidas seguras veía el bot (`0` = sin salida local).
 guarda las métricas. Es una cota inferior: si el bot sobrevive, existe al
 menos una ruta; si recibe un golpe, el informe dice dónde y con qué patrones.
 No guarda récords ni modifica ajustes.
+
+Con `--seeds 7,42,123` repite la misma canción/dificultad con varias semillas y
+muestra una mediana/peor caso (`--summary`). El informe también atribuye el
+peligro a los patrones activos (cuánto tiempo estuvieron activos, cuánto
+cerraron el espacio y con cuántos golpes se asociaron) para saber qué patrón
+tocar antes de cambiar nada. Un mismo golpe cuenta para todos los patrones
+activos en ese instante: el desglose sirve para comparar, no para culpar a uno
+solo. `--write-baseline` guarda una línea base JSON y
+`--fail-on` compara una corrida nueva contra esa línea: si empeoran golpes,
+cierres, peligro, margen o balas, sale con error. La línea base incluida usa 30 s por
+canción/dificultad para que el chequeo sea rápido; `--seconds 0` sigue
+disponible para revisiones profundas, aunque tarda mucho más. Es un
+guardarraíl de balance, no un cambio de gameplay.
 
 IDEAS FUTURAS
 -------------

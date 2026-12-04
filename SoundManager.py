@@ -64,6 +64,7 @@ class SoundManager:
         self.sfx_volume = 1.0
         self.base_volumes = dict(VOLUMES)
         self.muted = False
+        self.music_paused = False
 
     @staticmethod
     def _make_silent_sound():
@@ -96,6 +97,7 @@ class SoundManager:
             pygame.mixer.music.load(path)
             self._apply_volumes()
             pygame.mixer.music.play(loops, max(0.0, float(start)))
+            self.music_paused = False
             return True
         except Exception as exc:
             print(f"[sonido] No se pudo reproducir la música: {exc}")
@@ -104,14 +106,20 @@ class SoundManager:
     def stop_music(self) -> None:
         if self.enabled:
             pygame.mixer.music.stop()
+            self.music_paused = False
 
     def pause_music(self, pause: bool) -> None:
         if not self.enabled:
             return
-        if pause and pygame.mixer.music.get_busy():
-            pygame.mixer.music.pause()
-        elif not pause:
+        # Solo se toca el mixer cuando cambia el estado: ``unpause`` sobre una
+        # pista que nunca se pausó puede bloquear con algunos drivers.
+        if pause:
+            if not self.music_paused and pygame.mixer.music.get_busy():
+                pygame.mixer.music.pause()
+                self.music_paused = True
+        elif self.music_paused:
             pygame.mixer.music.unpause()
+            self.music_paused = False
 
     def set_music_volume(self, volume: float) -> None:
         self.music_volume = max(0.0, min(1.0, volume))
