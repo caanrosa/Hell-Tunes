@@ -846,6 +846,49 @@ def main() -> None:
     mixed_baseline = build_baseline(
         matrix + [novice], {"difficulty": "NORMAL"})
     assert check_baseline(matrix + [novice], mixed_baseline) == []
+    assert "bombs_used_worst" in mixed[0]
+    game.return_to_menu()
+
+    # B3c: política de bombas y métricas de muerte con/sin bomba disponible.
+    bomber = DodgeBot(profile="experto", seed=7)
+    fake_player.alive = True
+    fake_player.bomb_cooldown = 0.0
+    bomber.safe_options = 0
+    assert bomber.wants_bomb(fake_player, 999.0), \
+        "el experto no usa la bomba cuando no ve salida"
+    fake_player.bomb_cooldown = 2.0
+    assert not bomber.wants_bomb(fake_player, 999.0), \
+        "el bot gastó una bomba en recarga"
+    fake_player.bomb_cooldown = 0.0
+    bomber.safe_options = 5
+    assert not bomber.wants_bomb(fake_player, 999.0), \
+        "el bot gastó la bomba sin necesidad"
+    no_bombs = DodgeBot(profile="experto", use_bombs=False)
+    no_bombs.safe_options = 0
+    assert not no_bombs.wants_bomb(fake_player, 999.0), \
+        "--no-bomb no desactivó la bomba"
+    novice_bot.safe_options = 0
+    assert not novice_bot.wants_bomb(fake_player, 20.0), \
+        "el novato razonó la bomba como un experto"
+    assert novice_bot.wants_bomb(fake_player, 6.0), \
+        "el novato no reaccionó con la bala a punto de tocar"
+    # La decisión debe llegar a las teclas: una bala a ~6 px de la hitbox
+    # (el hueco que percibe el perfil) tiene que producir una pulsación de X.
+    bomber_game = SimpleNamespace(
+        player=fake_player,
+        enemy=SimpleNamespace(
+            bullets=[_Bullet(600, 683, 0, 0, radius=6, life=5)]))
+    assert novice_bot.choose(bomber_game).get(pygame.K_x), \
+        "el novato no pulsó X con una bala encima"
+
+    no_bomb = _simulate(game, 0, "DIFÍCIL", 4.0, seed=7, horizon=0.4,
+                        near_gap=6.0, danger_gap=14.0, shoot=False,
+                        profile="experto", bombs=False)
+    assert no_bomb["bombs_used"] == 0, "el modo sin bombas usó una bomba"
+    assert no_bomb["bomb_available_seconds"] > 0.0
+    assert no_bomb["died"] == (no_bomb["hits"] >= no_bomb["lives"])
+    assert (no_bomb["died_with_bomb"] + no_bomb["died_without_bomb"]
+            == int(no_bomb["died"]))
     game.return_to_menu()
 
     game.settings.update(original_settings)

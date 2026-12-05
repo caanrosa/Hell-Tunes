@@ -1,5 +1,7 @@
 __pycache__/
 *.py[cod]
+build/
+dist/
 assets/**/.helltunes_analysis*.npz
 assets/.helltunes_analysis.npz
 assets/.helltunes_best.txt

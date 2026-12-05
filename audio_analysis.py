@@ -11,7 +11,9 @@ hay un cambio brusco (onsets). Todo eso se calcula aquí con numpy:
   5. Se busca la fase que mejor alinea la rejilla de beats con los onsets.
 
 El resultado se guarda en un archivo .npz junto a la música para no volver a
-analizar 157 segundos de audio cada vez que se inicia el juego.
+analizar 157 segundos de audio cada vez que se inicia el juego. En el
+ejecutable la caché va a la carpeta de datos del usuario, porque los recursos
+del paquete pueden ser de solo lectura.
 
 Si falta el archivo de música (o numpy), se genera una pista sintética para
 que el juego siga siendo jugable.
@@ -27,7 +29,7 @@ import numpy as np
 import pygame
 import pygame.sndarray
 
-from config import DEFAULT_MUSIC
+from config import CACHE_DIR, DEFAULT_MUSIC
 
 TARGET_SR = 22050   # suficiente para análisis rítmico y mitad de memoria
 FRAME_SIZE = 1024   # ~46 ms por ventana
@@ -390,8 +392,19 @@ def synthetic_analysis(duration: float = 157.0, bpm: float = 128.0) -> MusicAnal
 
 def _cache_path(path: str) -> str:
     """Una caché por canción: varias canciones pueden compartir carpeta."""
-    folder = os.path.dirname(os.path.abspath(path))
-    digest = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()[:10]
+    if CACHE_DIR:
+        folder = CACHE_DIR
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            pass
+        # En el ejecutable la ruta del paquete puede cambiar al mover la
+        # carpeta; el nombre del archivo basta para distinguir las canciones.
+        identity = os.path.basename(os.path.abspath(path))
+    else:
+        folder = os.path.dirname(os.path.abspath(path))
+        identity = os.path.abspath(path)
+    digest = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:10]
     return os.path.join(folder, f".helltunes_analysis_{digest}.npz")
 
 
@@ -401,7 +414,9 @@ def _cache_key(path: str) -> str:
         stamp = f"{st.st_size}:{int(st.st_mtime)}"
     except OSError:
         stamp = "missing"
-    return f"{CACHE_VERSION}|{os.path.abspath(path)}|{stamp}"
+    identity = (os.path.basename(os.path.abspath(path))
+                if CACHE_DIR else os.path.abspath(path))
+    return f"{CACHE_VERSION}|{identity}|{stamp}"
 
 
 def get_analysis(path: str = DEFAULT_MUSIC) -> MusicAnalysis:

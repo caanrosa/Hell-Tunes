@@ -11,6 +11,27 @@ Si no hay archivo de música, el juego genera una pista sintética para poder
 seguir jugando.
 
 
+VERSIÓN EJECUTABLE (WINDOWS)
+----------------------------
+Para jugar sin instalar Python:
+
+    pip install -r requirements-build.txt
+    powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
+
+El script compila, pasa la prueba de humo, empaqueta con PyInstaller y deja:
+
+    dist\HellTunes\HellTunes.exe        juego listo para ejecutar
+    dist\HellTunes-Windows.zip          carpeta comprimida para compartir
+
+Dentro del ZIP va `COMO_JUGAR.txt` con los controles y el aviso de SmartScreen.
+En el ejecutable las canciones, sonidos e imagen viajan dentro del paquete
+(`_internal`), mientras que los ajustes, récords y cachés se guardan en
+`%APPDATA%\HellTunes` (o en la carpeta indicada por `HELLTUNES_DATA_DIR`).
+Así el juego funciona aunque la carpeta del ejecutable sea de solo lectura.
+La compilación usa `--onedir` (no `--onefile`): arranca más rápido y permite
+ver los recursos.
+
+
 CONTROLES
 ---------
     Flechas o WASD .......... mover
@@ -221,6 +242,10 @@ ESTRUCTURA
     dodge_bot.py       bot heurístico de esquiva (informe de alcanzabilidad)
     reachability_report.py  alcanzabilidad con jugador automático (sin ventana)
     balance_baseline.json   línea base de 30 s para detectar regresiones
+    HellTunes.spec     receta de PyInstaller (recursos sin cachés ni ajustes)
+    build_windows.ps1  compila, prueba y crea el ZIP para Windows
+    requirements-build.txt  dependencias extra para empaquetar
+    COMO_JUGAR.txt     guía breve para quien recibe el ZIP
 
     assets/songs/      una canción = un nivel (MP3, OGG, WAV o FLAC)
 
@@ -256,6 +281,7 @@ cambio. No guarda récords ni modifica ajustes.
     python reachability_report.py --difficulty normal --song all --seconds 0
     python reachability_report.py --seeds 7,42,123 --song all --seconds 0 --summary
     python reachability_report.py --profile novato --difficulty all --song all --seconds 30 --summary
+    python reachability_report.py --profile novato --difficulty all --song all --seconds 30 --no-bomb --summary
     python reachability_report.py --profile all --difficulty all --song all --seconds 30 --seeds 7,42 --summary
     python reachability_report.py --difficulty all --song all --seconds 30 --seeds 7,42 --write-baseline balance_baseline.json
     python reachability_report.py --difficulty all --song all --seconds 30 --seeds 7,42 --fail-on balance_baseline.json
@@ -282,6 +308,16 @@ las colisiones son siempre las reales de la dificultad. Así se puede comparar
 la misma canción con un jugador nuevo, uno competente y el techo del bot, y ver
 dónde aparece el primer golpe y cuánto margen queda. Los perfiles son una
 aproximación para priorizar el balance, no una medida exacta de personas.
+
+Con `--no-bomb` el bot no usa bombas; sirve para comparar la misma corrida con
+y sin esa red de seguridad. El informe B3c añade cuántas bombas se usaron,
+cuánto tiempo estuvo la bomba cargada, cuántos golpes ocurrieron teniendo una
+bomba lista y si una muerte hipotética (al agotar las vidas reales de la
+dificultad) habría sido con bomba disponible o sin ella. El experto y el medio
+gastan la bomba cuando no ven ninguna salida segura; el novato solo cuando la
+bala ya está a punto de tocar. Es una métrica de diseño: una muerte con bomba
+disponible sugiere un problema de uso o de claridad, no necesariamente de
+espacio.
 
 Con `--seeds 7,42,123` repite la misma canción/dificultad con varias semillas y
 muestra una mediana/peor caso (`--summary`). El informe también atribuye el

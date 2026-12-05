@@ -1,0 +1,49 @@
+HELL TUNES — CÓMO JUGAR
+=======================
+
+1) Descomprime TODA la carpeta antes de jugar (no ejecutes el .exe desde
+   dentro del ZIP). Puedes dejarla en el Escritorio, Documentos o un USB.
+
+2) Abre HellTunes.exe.
+
+3) La primera vez, Windows puede avisar de que el programa no está firmado:
+   pulsa "Más información" y luego "Ejecutar de todas formas". Es normal en
+   juegos caseros sin firma digital.
+
+4) Tus ajustes, récords y cachés se guardan en:
+       %APPDATA%\HellTunes
+   (puedes pegar esa ruta en la barra del Explorador). No hace falta copiar
+   nada a mano. Si borras esa carpeta, se reinician ajustes y récords.
+
+CONTROLES
+---------
+    Flechas o WASD .......... mover
+    Z o ESPACIO ............. disparar (mantener pulsado)
+    SHIFT ................... concentrar: más lento y muestra el hitbox
+    X o CTRL IZQUIERDO ...... bomba: limpia las balas (no daña al jefe)
+    P o ESC ................. pausa / reanudar
+    O ....................... opciones (volumen, FPS y pantalla)
+    M ....................... silenciar
+    F11 ..................... pantalla completa / ventana
+    Q ....................... volver al menú desde la pausa
+
+    En el título: IZQUIERDA/DERECHA cambia la dificultad; ENTER abre la
+    lista de niveles; P abre el modo práctica.
+    En la lista: ENTER juega; R relee la carpeta de canciones; ESC vuelve.
+
+DIFICULTADES
+------------
+    FÁCIL .... 6 vidas, patrones más lentos y sin perseguidores.
+               Pulsa C para activar el disparo teledirigido.
+    NORMAL ... 4 vidas, más densidad y perseguidores.
+    DIFÍCIL .. 3 vidas, todo el catálogo de patrones.
+
+CONSEJOS
+--------
+    - La hitbox real es muy pequeña: el punto brillante del centro.
+    - Mantén SHIFT para pasar por huecos estrechos con precisión.
+    - La bomba recarga en 9 s. Úsala cuando te rodeen, no al azar.
+    - El modo práctica (P) permite saltar de fase y minuto sin puntuar.
+
+Si el juego no arranca o no suena, prueba a actualizar los controladores de
+audio y a ejecutar de nuevo desde una carpeta con permisos de escritura.

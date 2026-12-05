@@ -7,21 +7,51 @@ repetidos en los distintos módulos.
 from __future__ import annotations
 
 import os
+import sys
 
 # ---------------------------------------------------------------------------
 # Rutas
 # ---------------------------------------------------------------------------
+# En un ejecutable (PyInstaller) los recursos viajan dentro del paquete y
+# pueden quedar en una carpeta de solo lectura. Los ajustes, récords y cachés
+# se guardan aparte, en una carpeta escribible del usuario.
+FROZEN = bool(getattr(sys, "frozen", False))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+RESOURCE_DIR = getattr(sys, "_MEIPASS", BASE_DIR) if FROZEN else BASE_DIR
+ASSETS_DIR = os.path.join(RESOURCE_DIR, "assets")
 SONGS_DIR = os.path.join(ASSETS_DIR, "songs")
 SOUNDS_DIR = os.path.join(ASSETS_DIR, "sounds")
 AUDIO_EXTENSIONS = (".mp3", ".ogg", ".wav", ".flac")
 
+
+def _writable_dir() -> str:
+    """Carpeta de datos del usuario; en desarrollo sigue siendo assets/."""
+    override = os.environ.get("HELLTUNES_DATA_DIR")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    if not FROZEN:
+        return ASSETS_DIR
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "HellTunes")
+
+
+DATA_DIR = _writable_dir()
+CACHE_DIR = (os.path.join(DATA_DIR, "cache")
+             if os.path.abspath(DATA_DIR) != os.path.abspath(ASSETS_DIR)
+             else "")
+if DATA_DIR != ASSETS_DIR:
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        if CACHE_DIR:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+    except OSError:
+        pass
+
 DEFAULT_MUSIC = os.path.join(SONGS_DIR, "Battle_Againts_A_True_Hero.mp3")
 BOSS_IMAGE = os.path.join(ASSETS_DIR, "Boss.png")
-SETTINGS_PATH = os.path.join(ASSETS_DIR, ".helltunes_settings.json")
-BEST_PATH = os.path.join(ASSETS_DIR, ".helltunes_best.json")
-BEST_PATH_LEGACY = os.path.join(ASSETS_DIR, ".helltunes_best.txt")
+SETTINGS_PATH = os.path.join(DATA_DIR, ".helltunes_settings.json")
+BEST_PATH = os.path.join(DATA_DIR, ".helltunes_best.json")
+BEST_PATH_LEGACY = os.path.join(DATA_DIR, ".helltunes_best.txt")
 
 SOUND_FILES = {
     "player_shot": "mus_sfx_a_bullet.wav",
