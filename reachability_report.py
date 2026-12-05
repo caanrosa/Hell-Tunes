@@ -1,4 +1,4 @@
-"""Informe de alcanzabilidad con un jugador automático (B2a + B3a + B3b).
+"""Informe de alcanzabilidad con un jugador automático (B2a + B3a + B3b + B3c).
 
 A diferencia de ``balance_report.py``, aquí el jugador no es invulnerable: un
 bot heurístico intenta esquivar con la velocidad real de cada dificultad. El
@@ -18,6 +18,7 @@ B3a añade varias semillas por partida, un resumen agregado y una línea base
 contra la que comparar futuros cambios de balance.
 B3b añade perfiles de jugador (novato/medio/experto) para medir la misma
 canción con limitaciones humanas controladas.
+B3c añade política de bombas y métricas de muertes con/sin bomba disponible.
 
 Ejemplos:
     python reachability_report.py --difficulty normal --song all --seconds 60
@@ -25,6 +26,7 @@ Ejemplos:
     python reachability_report.py --seeds 7,42,123 --song all --seconds 0 --summary
     python reachability_report.py --profile novato --difficulty all --song all --seconds 30
     python reachability_report.py --profile all --difficulty normal --song 1 --seconds 30 --summary
+    python reachability_report.py --profile novato --difficulty all --song all --seconds 30 --no-bomb --summary
     python reachability_report.py --difficulty all --seeds 7,42 --write-baseline balance_baseline.json
     python reachability_report.py --difficulty all --seeds 7,42 --fail-on balance_baseline.json
 
@@ -185,6 +187,7 @@ def _context(game, bot: DodgeBot, time: float) -> dict:
         "recovery": bool(enemy.last_recovery),
         "safe_options": bot.safe_options,
         "predicted_gap": round(bot.min_clearance, 1),
+        "bomb_ready": getattr(game.player, "bomb_cooldown", 0.0) <= 0.0,
         "player": [game.player.centerx, game.player.centery],
     }
 
@@ -211,7 +214,8 @@ def _finalize_bucket(store: dict[str, dict[str, float | int]],
 def simulate(game: Game, index: int, difficulty: str,
              seconds: float, seed: int, horizon: float,
              near_gap: float, danger_gap: float,
-             shoot: bool = True, profile: str = "experto") -> dict:
+             shoot: bool = True, profile: str = "experto",
+             bombs: bool = True) -> dict:
     """Simula una canción con el bot y devuelve sus métricas."""
     game.difficulty_index = DIFFICULTY_ORDER.index(difficulty)
     game.open_level_select()
@@ -238,9 +242,11 @@ def simulate(game: Game, index: int, difficulty: str,
     saved_pattern_random = patterns_module.random
     patterns_module.random = random.Random(seed)
 
-    bot = DodgeBot(horizon=horizon, shoot=shoot, profile=profile, seed=seed)
+    bot = DodgeBot(horizon=horizon, shoot=shoot, profile=profile, seed=seed,
+                   use_bombs=bombs)
     duration = game._duration()
     frames = int(duration / DT) if seconds <= 0 else int(seconds / DT)
+    lives = DIFFICULTIES[difficulty]["lives"]
 
     keys: dict[int, bool] = defaultdict(bool)
     previous_get_pressed = pygame.key.get_pressed
@@ -265,6 +271,15 @@ def simulate(game: Game, index: int, difficulty: str,
     max_tier = 0
     worst = None
 
+    # B3c: bombas y muertes con/sin bomba disponible.
+    bombs_used = 0
+    bomb_use_times: list[float] = []
+    bomb_ready_frames = 0
+    hits_with_bomb_ready = hits_without_bomb = 0
+    died = False
+    death_time = None
+    died_with_bomb = died_without_bomb = False
+
     # B3a: atribución por patrón/rol/combinación activa.
     pattern_stats: dict[str, dict[str, float | int]] = {}
     role_stats: dict[str, dict[str, float | int]] = {}
@@ -284,6 +299,13 @@ def simulate(game: Game, index: int, difficulty: str,
         for _ in range(frames):
             keys.clear()
             keys.update(bot.choose(game, DT))
+            bomb_ready = (game.player.alive
+                          and game.player.bomb_cooldown <= 0.0)
+            if bomb_ready:
+                bomb_ready_frames += 1
+            if bomb_ready and keys.get(pygame.K_x):
+                bombs_used += 1
+                bomb_use_times.append(clock[0])
             clock[0] += DT
             game.update(DT)
             sim_steps += 1
@@ -365,6 +387,15 @@ def simulate(game: Game, index: int, difficulty: str,
             if game.hits_taken > hits_before:
                 hits_before = game.hits_taken
                 hit_times.append(clock[0])
+                if bomb_ready:
+                    hits_with_bomb_ready += 1
+                else:
+                    hits_without_bomb += 1
+                if not died and game.hits_taken >= lives:
+                    died = True
+                    death_time = round(clock[0], 3)
+                    died_with_bomb = bomb_ready
+                    died_without_bomb = not bomb_ready
                 context = _context(game, bot, clock[0])
                 context["gap"] = round(gap, 1)
                 hit_contexts.append(context)
@@ -386,7 +417,6 @@ def simulate(game: Game, index: int, difficulty: str,
     simulated = sim_steps * DT
     longest_hitless = max(longest_hitless, simulated - last_hit_time)
     history = game.enemy.attack_history
-    lives = DIFFICULTIES[difficulty]["lives"]
     hits = game.hits_taken
 
     pattern_danger = _finalize_bucket(pattern_stats, DT, name_roles)
@@ -409,6 +439,15 @@ def simulate(game: Game, index: int, difficulty: str,
         "first_hit": round(hit_times[0], 3) if hit_times else None,
         "hit_times": [round(t, 3) for t in hit_times],
         "hit_contexts": hit_contexts,
+        "bombs_used": bombs_used,
+        "bomb_use_times": [round(t, 3) for t in bomb_use_times],
+        "bomb_available_seconds": round(bomb_ready_frames * DT, 3),
+        "hits_with_bomb_ready": hits_with_bomb_ready,
+        "hits_without_bomb": hits_without_bomb,
+        "died": died,
+        "death_time": death_time,
+        "died_with_bomb": died_with_bomb,
+        "died_without_bomb": died_without_bomb,
         "longest_hitless": round(longest_hitless, 3),
         "min_gap": round(min_gap, 1),
         "near_gap": near_gap,
@@ -449,6 +488,7 @@ def _fmt_context(context: dict | None) -> str:
     return (f"t={context['time']:.1f}s gap={context.get('gap', '?')}px "
             f"balas={context['bullets']} homing={context['homing']} "
             f"tier={context['tier']} {'RESPIRO ' if context['recovery'] else ''}"
+            f"bomba={'lista' if context.get('bomb_ready') else 'cargando'} "
             f"opciones={context['safe_options']} [{active}]")
 
 
@@ -478,6 +518,16 @@ def print_report(result: dict) -> None:
           f"{result['max_homing']:2} | tier máx {result['max_tier']} | "
           f"ataques {result['attacks']:3} "
           f"({result['distinct_attacks']} distintos)")
+    if result["died_with_bomb"]:
+        death = "con bomba"
+    elif result["died_without_bomb"]:
+        death = "sin bomba"
+    else:
+        death = "—"
+    print(f"        bombas: usadas {result['bombs_used']:2} | "
+          f"listas {result['bomb_available_seconds']:5.1f}s | "
+          f"golpes con bomba {result['hits_with_bomb_ready']:2} | "
+          f"muerte {death}")
     print(f"        peor momento: {_fmt_context(result['worst'])}")
     for context in result["hit_contexts"]:
         print(f"        GOLPE: {_fmt_context(context)}")
@@ -536,14 +586,16 @@ def print_pattern_breakdown(result: dict, limit: int = 5) -> None:
 def run_matrix(game: Game, songs: list[int], difficulty: str,
                seconds: float, seeds: list[int], horizon: float,
                near_gap: float, danger_gap: float,
-               shoot: bool = True, profile: str = "experto") -> list[dict]:
+               shoot: bool = True, profile: str = "experto",
+               bombs: bool = True) -> list[dict]:
     """Simula cada canción con cada semilla."""
     results: list[dict] = []
     for index in songs:
         for seed in seeds:
             results.append(simulate(game, index, difficulty, seconds, seed,
                                     horizon, near_gap, danger_gap,
-                                    shoot=shoot, profile=profile))
+                                    shoot=shoot, profile=profile,
+                                    bombs=bombs))
     return results
 
 
@@ -582,6 +634,18 @@ def summarize(results: list[dict]) -> list[dict]:
             "min_gap_worst": min(row["min_gap"] for row in rows),
             "danger_worst": max(row["danger_seconds"] for row in rows),
             "max_bullets_worst": max(row["max_bullets"] for row in rows),
+            "bombs_used_median": statistics.median(
+                row["bombs_used"] for row in rows),
+            "bombs_used_worst": max(row["bombs_used"] for row in rows),
+            "bomb_available_seconds_worst": max(
+                row["bomb_available_seconds"] for row in rows),
+            "hits_with_bomb_ready_worst": max(
+                row["hits_with_bomb_ready"] for row in rows),
+            "deaths": sum(1 for row in rows if row["died"]),
+            "deaths_with_bomb": sum(
+                1 for row in rows if row["died_with_bomb"]),
+            "deaths_without_bomb": sum(
+                1 for row in rows if row["died_without_bomb"]),
             "survives": all(row["survives"] for row in rows),
             "patterns": [{"name": name, **stats} for name, stats in patterns],
             "roles": [{"name": name, **stats} for name, stats in roles],
@@ -611,6 +675,12 @@ def print_summary(summaries: list[dict]) -> None:
               f"{_fmt_time(item['first_hit_median']).strip()} | "
               f"más pronto "
               f"{_fmt_time(item['first_hit_earliest']).strip()}")
+        print(f"          bombas med {item['bombs_used_median']:g} "
+              f"peor {item['bombs_used_worst']} | "
+              f"golpes con bomba {item['hits_with_bomb_ready_worst']} | "
+              f"muertes {item['deaths']} "
+              f"(con bomba {item['deaths_with_bomb']}, "
+              f"sin bomba {item['deaths_without_bomb']})")
         top = item["patterns"][:4]
         if top:
             text = [f"{entry['name']}({entry['hits']} golpes, "
@@ -637,6 +707,9 @@ def build_baseline(results: list[dict], settings: dict) -> dict:
             "min_gap": item["min_gap_worst"],
             "danger_seconds": item["danger_worst"],
             "max_bullets": item["max_bullets_worst"],
+            "deaths": item["deaths"],
+            "deaths_with_bomb": item["deaths_with_bomb"],
+            "hits_with_bomb_ready": item["hits_with_bomb_ready_worst"],
         }
     return {
         "version": BASELINE_VERSION,
@@ -701,6 +774,20 @@ def check_baseline(results: list[dict], baseline: dict) -> list[str]:
                     f"{item['song']} [{item['difficulty']}] semilla "
                     f"{','.join(str(s) for s in item['seeds'])}: "
                     f"{label} {current} vs línea base {expected}")
+        # B3c: solo se comparan si la línea base ya trae estas métricas.
+        optional = (
+            ("muertes", item["deaths"], base.get("deaths")),
+            ("muertes con bomba", item["deaths_with_bomb"],
+             base.get("deaths_with_bomb")),
+            ("golpes con bomba", item["hits_with_bomb_ready_worst"],
+             base.get("hits_with_bomb_ready")),
+        )
+        for label, current, expected in optional:
+            if expected is not None and current > expected + tolerance["hits"]:
+                violations.append(
+                    f"{item['song']} [{item['difficulty']}] semilla "
+                    f"{','.join(str(s) for s in item['seeds'])}: "
+                    f"{label} {current} vs línea base {expected}")
     return violations
 
 
@@ -729,6 +816,9 @@ def main() -> None:
                         help="margen (px) para contar peligro")
     parser.add_argument("--no-shoot", action="store_true",
                         help="el bot no dispara (solo mide esquiva)")
+    parser.add_argument("--no-bomb", action="store_true",
+                        help="el bot no usa bombas (B3c: comparar sin red de "
+                             "seguridad)")
     parser.add_argument("--summary", action="store_true",
                         help="imprime el resumen agregado por canción")
     parser.add_argument("--write-baseline", default=None,
@@ -753,7 +843,7 @@ def main() -> None:
             results.extend(run_matrix(
                 game, songs, difficulty, args.seconds, seeds, args.horizon,
                 args.near, args.danger, shoot=not args.no_shoot,
-                profile=profile))
+                profile=profile, bombs=not args.no_bomb))
 
     for result in results:
         print_report(result)
@@ -772,6 +862,7 @@ def main() -> None:
         "near": args.near,
         "danger": args.danger,
         "shoot": not args.no_shoot,
+        "bombs": not args.no_bomb,
     }
 
     if args.write_baseline:

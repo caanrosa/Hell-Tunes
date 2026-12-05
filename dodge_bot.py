@@ -9,7 +9,9 @@ En modo experto (por defecto) no usa aleatoriedad ni conoce el futuro: en cada
 frame prueba 17 respuestas (posiciones en 8 direcciones, con y sin foco, más
 quedarse) y elige la que maximiza el margen mínimo frente a las balas durante
 un horizonte corto. Los perfiles B3b añaden limitaciones humanas controladas
-(reacción, horizonte, ruido, compromiso de dirección y uso de foco).
+(reacción, horizonte, ruido, compromiso de dirección y uso de foco). B3c añade
+una política de bombas: el experto y el medio la gastan cuando no ven salida;
+el novato solo cuando la bala ya está encima.
 """
 
 from __future__ import annotations
@@ -40,6 +42,9 @@ PROFILES = {
         "noise": 0.0,
         "panic_gap": -999.0,
         "focus": True,
+        # Solo gasta bomba cuando ya no ve ninguna salida segura.
+        "bomb_options": 0,
+        "bomb_gap": -999.0,
     },
     # Un jugador competente pero no perfecto: reacciona un poco tarde y no
     # reevalúa cada frame.
@@ -53,6 +58,8 @@ PROFILES = {
         "noise": 1.2,
         "panic_gap": 4.0,
         "focus": True,
+        "bomb_options": 0,
+        "bomb_gap": -2.0,
     },
     # Un jugador nuevo: mira menos al futuro, cambia tarde y no usa foco.
     "novato": {
@@ -65,6 +72,11 @@ PROFILES = {
         "noise": 3.5,
         "panic_gap": 2.0,
         "focus": False,
+        # El novato no razona la bomba: la suelta a bocajarro, cuando la bala
+        # ya está a punto de tocar. El umbral debe ser positivo porque la bala
+        # avanza después de leer las teclas y un valor negativo llega tarde.
+        "bomb_options": -1,
+        "bomb_gap": 8.0,
     },
 }
 
@@ -117,7 +129,8 @@ class DodgeBot:
 
     def __init__(self, horizon: float = DEFAULT_HORIZON,
                  safety: float = DEFAULT_SAFETY, shoot: bool = True,
-                 profile: str = "experto", seed: int = 0):
+                 profile: str = "experto", seed: int = 0,
+                 use_bombs: bool = True):
         self.profile = resolve_profile(profile)
         config = PROFILES[self.profile]
         # Los argumentos explícitos permiten ajustar el experto fino a mano.
@@ -128,6 +141,9 @@ class DodgeBot:
         self.horizon = max(0.05, float(horizon))
         self.safety = max(0.0, float(safety))
         self.shoot = shoot
+        self.use_bombs = use_bombs
+        self.bomb_options = int(config["bomb_options"])
+        self.bomb_gap = float(config["bomb_gap"])
         self.reaction_delay = float(config["reaction_delay"])
         self.reaction_interval = float(config["reaction_interval"])
         self.commit = float(config["commit"])
@@ -223,6 +239,22 @@ class DodgeBot:
         if self._time < self.reaction_delay and immediate_gap > self.panic_gap:
             return False
         return True
+
+    def wants_bomb(self, player, immediate_gap: float) -> bool:
+        """Decide si conviene gastar la bomba en este frame.
+
+        La bomba solo se usa si está cargada. El experto y el medio la gastan
+        cuando no ven ninguna salida segura; el novato solo cuando la bala ya
+        está encima. Así el informe puede separar muertes con bomba disponible
+        (error de uso) de muertes sin bomba (estaba en recarga).
+        """
+        if not self.use_bombs or not getattr(player, "alive", True):
+            return False
+        if getattr(player, "bomb_cooldown", 0.0) > 0.0:
+            return False
+        if self.bomb_options >= 0 and self.safe_options <= self.bomb_options:
+            return True
+        return immediate_gap <= self.bomb_gap
 
     def choose(self, game, dt: float = 1.0 / 60.0) -> dict[int, bool]:
         """Devuelve las teclas que el jugador debe pulsar este frame."""
@@ -324,6 +356,8 @@ class DodgeBot:
         keys: dict[int, bool] = {}
         if self.shoot:
             keys[pygame.K_z] = True
+        if self.wants_bomb(player, immediate_gap):
+            keys[pygame.K_x] = True
         if dx > 0.1:
             keys[pygame.K_RIGHT] = True
         elif dx < -0.1:
